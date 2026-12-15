@@ -1,0 +1,622 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered PennyVault user account, preferences, policy consent metadata, and summary ledger balances.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified account email address."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional profile photo URL."
+        },
+        "preferredRewardCategory": {
+          "type": "string",
+          "enum": ["retail", "dining", "digital", "charity"],
+          "description": "Preferred upcoming reward category."
+        },
+        "emailNotifications": {
+          "type": "boolean",
+          "description": "Whether the user opts into status notifications."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member"],
+          "description": "Standard account role; elevated admin privileges are controlled via Firebase Auth custom claims and the admins collection."
+        },
+        "availablePoints": {
+          "type": "integer",
+          "description": "Approved Penny Points available for future redemptions (100 points = $1.00)."
+        },
+        "pendingPoints": {
+          "type": "integer",
+          "description": "Penny Points awaiting review from synthetic test submissions."
+        },
+        "lifetimeRecoveredCents": {
+          "type": "integer",
+          "description": "Cumulative approved recovered value in USD cents."
+        },
+        "totalSubmissions": {
+          "type": "integer",
+          "description": "Total number of submissions associated with this user."
+        },
+        "acceptedPolicyVersion": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Latest policy bundle version acknowledged by the user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile or ledger update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "preferredRewardCategory",
+        "emailNotifications",
+        "role",
+        "availablePoints",
+        "pendingPoints",
+        "lifetimeRecoveredCents",
+        "totalSubmissions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TradeInSubmission": {
+      "title": "TradeInSubmission",
+      "description": "Synthetic test gift card individual or bulk submission batch created during the sandbox phase.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Submission document identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Submitter email snapshot for admin review."
+        },
+        "userDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Submitter display name snapshot."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["individual", "bulk"],
+          "description": "Trade-in workflow mode."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Review status of the synthetic test submission."
+        },
+        "isSyntheticTest": {
+          "type": "boolean",
+          "description": "Always true during sandbox phase; synthetic submissions cannot become live financial transactions."
+        },
+        "cardCount": {
+          "type": "integer",
+          "description": "Number of eligible synthetic test cards in this submission (1-25)."
+        },
+        "grossCents": {
+          "type": "integer",
+          "description": "Sum of synthetic card balances in USD cents."
+        },
+        "recoveryRatePercent": {
+          "type": "integer",
+          "description": "Tier recovery rate applied: 70 (1-4 cards), 75 (5-9 cards), or 80 (10+ cards)."
+        },
+        "pennyPoints": {
+          "type": "integer",
+          "description": "Penny Points calculated (100 Penny Points = $1.00)."
+        },
+        "platformRetainedCents": {
+          "type": "integer",
+          "description": "Remaining percentage in cents retained by PennyVault before expenses."
+        },
+        "cards": {
+          "type": "array",
+          "description": "Bounded list (1-25) of synthetic test card objects with merchant, testLabel, and balanceCents."
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional administrator note recorded on approval or rejection."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the reviewing administrator."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of submission."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest status update."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userEmail",
+        "userDisplayName",
+        "mode",
+        "status",
+        "isSyntheticTest",
+        "cardCount",
+        "grossCents",
+        "recoveryRatePercent",
+        "pennyPoints",
+        "platformRetainedCents",
+        "cards",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PointTransaction": {
+      "title": "PointTransaction",
+      "description": "Immutable Penny Points ledger entry recorded by administrators on submission approval or reversal.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Transaction record identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owning user UID."
+        },
+        "submissionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Related synthetic submission ID."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["credit_recovery", "reversal", "adjustment"],
+          "description": "Ledger event classification."
+        },
+        "pointsDelta": {
+          "type": "integer",
+          "description": "Signed integer change in Penny Points."
+        },
+        "grossCents": {
+          "type": "integer",
+          "description": "Gross card balance in USD cents associated with the transaction."
+        },
+        "isSyntheticTest": {
+          "type": "boolean",
+          "description": "Always true in sandbox mode."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional ledger note."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Administrator UID recording the entry."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of transaction."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "submissionId",
+        "type",
+        "pointsDelta",
+        "grossCents",
+        "isSyntheticTest",
+        "createdBy",
+        "createdAt"
+      ]
+    },
+    "RewardCatalogItem": {
+      "title": "RewardCatalogItem",
+      "description": "Upcoming digital reward catalog option displayed in preview mode.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "brand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["retail", "dining", "digital", "charity"]
+        },
+        "pointsCost": {
+          "type": "integer"
+        },
+        "dollarValueCents": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["coming_soon", "preview"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "brand", "title", "category", "pointsCost", "dollarValueCents", "status", "updatedAt"]
+    },
+    "MerchantCompatibilityRecord": {
+      "title": "MerchantCompatibilityRecord",
+      "description": "Supported test merchant compatibility profile and eligibility ceiling.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "merchantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["retail", "dining", "digital", "charity"]
+        },
+        "maxBalanceCents": {
+          "type": "integer"
+        },
+        "supportPhase": {
+          "type": "string",
+          "enum": ["synthetic_sandbox", "planned_future"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "merchantName", "category", "maxBalanceCents", "supportPhase", "updatedAt"]
+    },
+    "PolicyAcceptance": {
+      "title": "PolicyAcceptance",
+      "description": "Timestamped user acknowledgement of a versioned PennyVault policy or draft agreement.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "policyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "policyVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "isDraftPolicy": {
+          "type": "boolean"
+        },
+        "acceptedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "policyKey", "policyVersion", "isDraftPolicy", "acceptedAt"]
+    },
+    "SupportRequest": {
+      "title": "SupportRequest",
+      "description": "User or visitor support inquiry submitted through the Contact and Support page.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "senderEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "topic": {
+          "type": "string",
+          "enum": ["general", "sandbox_feedback", "security", "privacy_legal", "accessibility"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed", "closed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "senderName", "senderEmail", "topic", "message", "status", "createdAt", "updatedAt"]
+    },
+    "SecurityAuditRecord": {
+      "title": "SecurityAuditRecord",
+      "description": "Administrator-only security review and privileged operation log.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "targetPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "actorUid", "action", "targetPath", "summary", "createdAt"]
+    },
+    "AppConfigRecord": {
+      "title": "AppConfigRecord",
+      "description": "Configurable recovery parameters, cost limits, and policy version metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maxBalanceCents": {
+          "type": "integer"
+        },
+        "minBalanceCents": {
+          "type": "integer"
+        },
+        "tier1RatePercent": {
+          "type": "integer"
+        },
+        "tier2RatePercent": {
+          "type": "integer"
+        },
+        "tier3RatePercent": {
+          "type": "integer"
+        },
+        "pointsPerDollar": {
+          "type": "integer"
+        },
+        "maxCardsPerSubmission": {
+          "type": "integer"
+        },
+        "dailySubmissionLimit": {
+          "type": "integer"
+        },
+        "submissionCooldownSeconds": {
+          "type": "integer"
+        },
+        "currentPolicyVersion": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "sandboxOnly": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "maxBalanceCents",
+        "minBalanceCents",
+        "tier1RatePercent",
+        "tier2RatePercent",
+        "tier3RatePercent",
+        "pointsPerDollar",
+        "maxCardsPerSubmission",
+        "dailySubmissionLimit",
+        "submissionCooldownSeconds",
+        "currentPolicyVersion",
+        "sandboxOnly",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-controlled administrator grant document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Administrator Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Administrator email address."
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of administrator or system script that created this grant."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, notification settings, and ledger balances. Readable only by owner or administrator."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/TradeInSubmission" },
+      "description": "Synthetic test individual and bulk gift card submissions. Users create pending records and read their own; admins read and review all."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PointTransaction" },
+      "description": "Immutable Penny Points ledger entries created only by administrators during submission review."
+    },
+    "/rewardCatalog/{rewardId}": {
+      "schema": { "$ref": "#/entities/RewardCatalogItem" },
+      "description": "Upcoming digital reward catalog preview items. Publicly readable; writable only by administrators."
+    },
+    "/merchantCompatibility/{merchantId}": {
+      "schema": { "$ref": "#/entities/MerchantCompatibilityRecord" },
+      "description": "Merchant compatibility directory for synthetic sandbox cards. Publicly readable; writable only by administrators."
+    },
+    "/policyAcceptances/{acceptanceId}": {
+      "schema": { "$ref": "#/entities/PolicyAcceptance" },
+      "description": "User policy acceptance timestamps and version audit records. Readable by owner or administrator."
+    },
+    "/supportRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/SupportRequest" },
+      "description": "Contact and support inquiries. Authenticated users can read their own requests; administrators manage all inquiries."
+    },
+    "/securityAudits/{auditId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditRecord" },
+      "description": "Administrator-only security and moderation audit trail."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfigRecord" },
+      "description": "Configurable recovery percentages, eligibility limits, and cost-protection thresholds."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Restricted administrator grant registry. Never writable by non-admin clients."
+    }
+  }
+}

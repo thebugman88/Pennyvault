@@ -1,0 +1,6 @@
+{
+  "name": "PennyVault",
+  "description": "Every Penny Deserves a Second Chance. A micro-balance gift card recovery platform converting sub-$2.00 card balances into Penny Points.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "PennyVault",
+  "short_name": "PennyVault",
+  "description": "Every Penny Deserves a Second Chance. Micro-balance gift card recovery platform for balances of $2.00 or less.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111317",
+  "theme_color": "#111317",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+  <url><loc>/about</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>/how-it-works</loc><changefreq>monthly</changefreq><priority>0.9</priority></url>
+  <url><loc>/calculator</loc><changefreq>monthly</changefreq><priority>0.9</priority></url>
+  <url><loc>/trade-in</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>/rewards</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>/supported-cards</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>/penny-points</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>/security-trust</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>/faq</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>/coming-soon</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>/contact</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>/legal/terms-of-service</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>
+  <url><loc>/legal/privacy-policy</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>
+  <url><loc>/legal/cookie-policy</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/acceptable-use</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/gift-card-submission</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/ownership-declaration</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/fraud-prevention</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/rewards-redemption</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/refund-reversal</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/dispute-resolution</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/account-deletion</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/data-retention</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/electronic-signature</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+  <url><loc>/legal/accessibility</loc><changefreq>monthly</changefreq><priority>0.3</priority></url>
+</urlset>
