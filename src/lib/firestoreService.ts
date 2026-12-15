@@ -22,8 +22,17 @@ import { DEFAULT_APP_CONFIG, PennyVaultRuntimeConfig, checkSubmissionThrottle } 
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getCachedMetadata, setCachedMetadata } from './metadataCache';
 import { calculateRecovery } from './pennyMath';
-import { RewardCategory, SupportTopic, VALIDATION_LIMITS } from './validationConstants';
 import {
+  EnvironmentMode,
+  LedgerEntryType,
+  RewardCategory,
+  SupportTopic,
+  TransactionLifecycleState,
+  UserRole,
+  VALIDATION_LIMITS,
+} from './validationConstants';
+import {
+  LedgerEntryRecord,
   PointTransaction,
   PolicyAcceptanceRecord,
   SubmissionMode,
@@ -44,6 +53,13 @@ function toMillis(value: unknown): number {
 }
 
 function mapUserProfile(data: Record<string, unknown>, fallbackUid: string): UserProfile {
+  const rawRole = String(data.role ?? 'member');
+  const role: UserRole =
+    rawRole === 'member' ||
+    VALIDATION_LIMITS.ADMIN_ROLES.includes(rawRole as (typeof VALIDATION_LIMITS.ADMIN_ROLES)[number])
+      ? (rawRole as UserRole)
+      : 'member';
+
   return {
     uid: String(data.uid ?? fallbackUid),
     displayName: String(data.displayName ?? 'Member'),
@@ -55,9 +71,13 @@ function mapUserProfile(data: Record<string, unknown>, fallbackUid: string): Use
       ? (data.preferredRewardCategory as RewardCategory)
       : 'retail',
     emailNotifications: Boolean(data.emailNotifications ?? true),
-    role: 'member',
+    role,
     availablePoints: Number(data.availablePoints ?? 0),
     pendingPoints: Number(data.pendingPoints ?? 0),
+    reservedPoints: Number(data.reservedPoints ?? 0),
+    redeemedPoints: Number(data.redeemedPoints ?? 0),
+    reversedPoints: Number(data.reversedPoints ?? 0),
+    fractionalRemainderHundredths: Number(data.fractionalRemainderHundredths ?? 0),
     lifetimeRecoveredCents: Number(data.lifetimeRecoveredCents ?? 0),
     totalSubmissions: Number(data.totalSubmissions ?? 0),
     acceptedPolicyVersion:
@@ -72,11 +92,21 @@ function mapSubmission(data: Record<string, unknown>, fallbackId: string): Trade
   const cards: TradeInCard[] = rawCards.map((item) => {
     const record = item as Record<string, unknown>;
     return {
+      category: VALIDATION_LIMITS.REWARD_CATEGORIES.includes(record.category as RewardCategory)
+        ? (record.category as RewardCategory)
+        : undefined,
       merchant: String(record.merchant ?? ''),
       testLabel: String(record.testLabel ?? ''),
       balanceCents: Number(record.balanceCents ?? 0),
     };
   });
+
+  const rawLifecycle = data.lifecycleState;
+  const lifecycleState: TransactionLifecycleState | undefined =
+    typeof rawLifecycle === 'string' &&
+    VALIDATION_LIMITS.LIFECYCLE_STATES.includes(rawLifecycle as TransactionLifecycleState)
+      ? (rawLifecycle as TransactionLifecycleState)
+      : undefined;
 
   return {
     id: String(data.id ?? fallbackId),
@@ -85,11 +115,29 @@ function mapSubmission(data: Record<string, unknown>, fallbackId: string): Trade
     userDisplayName: String(data.userDisplayName ?? 'Member'),
     mode: data.mode === 'bulk' ? 'bulk' : 'individual',
     status: (data.status as SubmissionStatus) ?? 'pending',
+    lifecycleState,
     isSyntheticTest: true,
+    environment: VALIDATION_LIMITS.ENVIRONMENT_MODES.includes(data.environment as EnvironmentMode)
+      ? (data.environment as EnvironmentMode)
+      : 'sandbox',
+    idempotencyKey: typeof data.idempotencyKey === 'string' ? data.idempotencyKey : undefined,
     cardCount: Number(data.cardCount ?? cards.length),
+    acquiredCardCount:
+      typeof data.acquiredCardCount === 'number' ? data.acquiredCardCount : undefined,
+    acquiredCardIndices: Array.isArray(data.acquiredCardIndices)
+      ? data.acquiredCardIndices.filter((n): n is number => Number.isInteger(n))
+      : undefined,
     grossCents: Number(data.grossCents ?? 0),
     recoveryRatePercent: Number(data.recoveryRatePercent ?? 70),
     pennyPoints: Number(data.pennyPoints ?? 0),
+    pendingPointsReserved:
+      typeof data.pendingPointsReserved === 'number' ? data.pendingPointsReserved : undefined,
+    exactPointsHundredths:
+      typeof data.exactPointsHundredths === 'number' ? data.exactPointsHundredths : undefined,
+    fractionalRemainderHundredths:
+      typeof data.fractionalRemainderHundredths === 'number'
+        ? data.fractionalRemainderHundredths
+        : undefined,
     platformRetainedCents: Number(data.platformRetainedCents ?? 0),
     cards,
     reviewNote: typeof data.reviewNote === 'string' ? data.reviewNote : undefined,
@@ -106,11 +154,52 @@ function mapTransaction(data: Record<string, unknown>, fallbackId: string): Poin
     submissionId: String(data.submissionId ?? ''),
     type:
       data.type === 'reversal' || data.type === 'adjustment' ? data.type : 'credit_recovery',
+    ledgerType: VALIDATION_LIMITS.LEDGER_ENTRY_TYPES.includes(data.ledgerType as LedgerEntryType)
+      ? (data.ledgerType as LedgerEntryType)
+      : undefined,
     pointsDelta: Number(data.pointsDelta ?? 0),
+    balanceAfterPoints:
+      typeof data.balanceAfterPoints === 'number' ? data.balanceAfterPoints : undefined,
     grossCents: Number(data.grossCents ?? 0),
     isSyntheticTest: true,
     note: typeof data.note === 'string' ? data.note : undefined,
     createdBy: String(data.createdBy ?? ''),
+    createdAtMs: toMillis(data.createdAt),
+  };
+}
+
+function mapLedgerEntry(data: Record<string, unknown>, fallbackId: string): LedgerEntryRecord {
+  const rawType = String(data.entryType ?? 'admin_adjustment');
+  const entryType: LedgerEntryType = VALIDATION_LIMITS.LEDGER_ENTRY_TYPES.includes(
+    rawType as LedgerEntryType
+  )
+    ? (rawType as LedgerEntryType)
+    : 'admin_adjustment';
+
+  return {
+    id: String(data.id ?? fallbackId),
+    userId: String(data.userId ?? ''),
+    submissionId: typeof data.submissionId === 'string' ? data.submissionId : undefined,
+    entryType,
+    pointsDelta: Number(data.pointsDelta ?? 0),
+    pendingDelta: Number(data.pendingDelta ?? 0),
+    reservedDelta: Number(data.reservedDelta ?? 0),
+    redeemedDelta: Number(data.redeemedDelta ?? 0),
+    reversedDelta: Number(data.reversedDelta ?? 0),
+    remainderHundredthsDelta: Number(data.remainderHundredthsDelta ?? 0),
+    availablePointsAfter: Number(data.availablePointsAfter ?? 0),
+    pendingPointsAfter: Number(data.pendingPointsAfter ?? 0),
+    reservedPointsAfter: Number(data.reservedPointsAfter ?? 0),
+    redeemedPointsAfter: Number(data.redeemedPointsAfter ?? 0),
+    reversedPointsAfter: Number(data.reversedPointsAfter ?? 0),
+    fractionalRemainderHundredthsAfter: Number(data.fractionalRemainderHundredthsAfter ?? 0),
+    isSyntheticTest: true,
+    environment: VALIDATION_LIMITS.ENVIRONMENT_MODES.includes(data.environment as EnvironmentMode)
+      ? (data.environment as EnvironmentMode)
+      : 'sandbox',
+    idempotencyKey: String(data.idempotencyKey ?? ''),
+    actorUid: String(data.actorUid ?? ''),
+    reason: String(data.reason ?? ''),
     createdAtMs: toMillis(data.createdAt),
   };
 }
@@ -145,13 +234,36 @@ export async function getPublicAppConfig(): Promise<PennyVaultRuntimeConfig> {
       dailySubmissionLimit: Number(
         data.dailySubmissionLimit ?? DEFAULT_APP_CONFIG.dailySubmissionLimit
       ),
+      bulkHourlyLimit: Number(data.bulkHourlyLimit ?? DEFAULT_APP_CONFIG.bulkHourlyLimit),
       submissionCooldownSeconds: Number(
         data.submissionCooldownSeconds ?? DEFAULT_APP_CONFIG.submissionCooldownSeconds
+      ),
+      supportDailyLimit: Number(data.supportDailyLimit ?? DEFAULT_APP_CONFIG.supportDailyLimit),
+      supportCooldownSeconds: Number(
+        data.supportCooldownSeconds ?? DEFAULT_APP_CONFIG.supportCooldownSeconds
+      ),
+      apiRequestsPerMinute: Number(
+        data.apiRequestsPerMinute ?? DEFAULT_APP_CONFIG.apiRequestsPerMinute
       ),
       currentPolicyVersion: String(
         data.currentPolicyVersion ?? DEFAULT_APP_CONFIG.currentPolicyVersion
       ),
+      environmentMode: VALIDATION_LIMITS.ENVIRONMENT_MODES.includes(
+        data.environmentMode as EnvironmentMode
+      )
+        ? (data.environmentMode as EnvironmentMode)
+        : DEFAULT_APP_CONFIG.environmentMode,
       sandboxOnly: Boolean(data.sandboxOnly ?? DEFAULT_APP_CONFIG.sandboxOnly),
+      maintenanceMode: Boolean(data.maintenanceMode ?? DEFAULT_APP_CONFIG.maintenanceMode),
+      submissionsSuspended: Boolean(
+        data.submissionsSuspended ?? DEFAULT_APP_CONFIG.submissionsSuspended
+      ),
+      liveVerificationKillSwitch: Boolean(
+        data.liveVerificationKillSwitch ?? DEFAULT_APP_CONFIG.liveVerificationKillSwitch
+      ),
+      rewardIssuanceKillSwitch: Boolean(
+        data.rewardIssuanceKillSwitch ?? DEFAULT_APP_CONFIG.rewardIssuanceKillSwitch
+      ),
     };
     setCachedMetadata('appConfig:public', merged);
     return merged;
@@ -182,6 +294,10 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       role: 'member',
       availablePoints: 0,
       pendingPoints: 0,
+      reservedPoints: 0,
+      redeemedPoints: 0,
+      reversedPoints: 0,
+      fractionalRemainderHundredths: 0,
       lifetimeRecoveredCents: 0,
       totalSubmissions: 0,
       createdAt: serverTimestamp(),
@@ -279,6 +395,28 @@ export function subscribeUserTransactions(
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeUserLedgerEntries(
+  uid: string,
+  onData: (entries: LedgerEntryRecord[]) => void,
+  maxItems = 35
+): () => void {
+  const path = 'ledgerEntries';
+  const q = query(collection(db, path), where('userId', '==', uid), limit(maxItems));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs
+        .map((d) => mapLedgerEntry(d.data() as Record<string, unknown>, d.id))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(items);
+    },
+    () => {
+      // Non-fatal fallback if rules/indexes are still propagating
+      onData([]);
     }
   );
 }

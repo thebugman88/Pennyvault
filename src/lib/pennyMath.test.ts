@@ -65,3 +65,19 @@ test('currency formatting and dollar-to-cents conversion handle precision safely
   assert.equal(centsToDollarsString(7), '$0.07');
   assert.equal(centsToDollarsString(0), '$0.00');
 });
+
+test('fixed-precision fractional remainder carries forward deterministically without floating-point loss', () => {
+  // $0.01 * 70% = 0.70 pts => 0 whole pts + 70 hundredths remainder
+  const first = calculateRecovery([1]);
+  assert.equal(first.pennyPoints, 0);
+  assert.equal(first.exactPointsHundredths, 70);
+  assert.equal(first.fractionalRemainderHundredths, 70);
+
+  // Second $0.01 * 70% with prior 70 hundredths => 140 hundredths => 1 whole pt + 40 hundredths
+  const second = calculateRecovery([1], {
+    priorRemainderHundredths: first.fractionalRemainderHundredths,
+  });
+  assert.equal(second.pennyPoints, 1);
+  assert.equal(second.fractionalRemainderHundredths, 40);
+});
+

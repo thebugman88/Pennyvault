@@ -1,14 +1,16 @@
 # Known Issues & Architectural Limitations
 
 1. **Starter Tier Firebase Admin SDK Limitation (Preview Sandbox)**:
-   - AI Studio Starter Tier preview containers do not hold GCP IAM permissions to invoke `firebase-admin` (`auth.setCustomUserClaims()` or server-side Firestore writes) against the provisioned Firebase project.
-   - *Impact*: Admin custom claims (`{ admin: true }`) cannot be minted automatically by the preview runtime; the project owner must assign the initial admin claim from a trusted owner-authenticated Firebase CLI / Cloud Shell session (see `SECURITY.md`).
-2. **Variable-Length `cards` Array Element Validation in Rules**:
-   - Firestore Security Rules v2 cannot iterate over dynamic arrays (`cards[1..24]`). Rules validate `cards[0]` strictly and verify `grossCents <= cardCount * 200`, while per-element checks (`1 <= balanceCents <= 200`) for indices `1..N-1` are currently enforced in client code (`createSyntheticSubmission`).
-   - *Resolution*: Duplicate full array iteration in a Phase 3 server-side API route before live submissions launch.
-3. **Client-Enforced Throttling**:
-   - Daily submission quota (`10/24h`) and cooldown (`15s`) currently execute via `checkSubmissionThrottle()` in client code rather than server-side Firestore transaction counters or Cloud Functions.
-4. **SPA Path Hosting Rewrite Requirement**:
-   - Clean SEO routes (`/about`, `/legal/terms-of-service`, etc.) require static hosts in production to fall back to `index.html` for unknown paths while serving `/robots.txt`, `/sitemap.xml`, `/favicon.svg`, and `/manifest.webmanifest` directly.
-5. **No Live Merchant Verification or Reward Fulfillment**:
-   - By design in Phase 2, all balances, merchants, and rewards remain synthetic placeholders.
+   - AI Studio Starter Tier preview containers do not hold GCP IAM permissions for `firebase-admin` Firestore reads/writes or `auth.setCustomUserClaims()`.
+   - *Behavior*: `/api/v1/health` checks `verifyIdToken` (`ready`) and reports `firestoreAdmin: "iam_restricted"`; protected endpoints needing Firestore Admin writes return `503 IAM_RESTRICTED` honestly rather than falling back to insecure client writes.
+   - *Resolution*: Deploy the included `Dockerfile` to Cloud Run (or run with owner ADC credentials) and run `scripts/provision-admin.ts`.
+2. **Firestore Emulator Requires Java JRE (`tests/firestore.emulator.test.ts`)**:
+   - The `@firebase/rules-unit-testing` integration suite requires `java` for `firebase emulators:exec`, which is not pre-installed in the AI Studio workspace container. Run `npm run test:emulator` locally or in CI with Java 17+.
+3. **Composite Index Deployment Required Before Admin/User Production Queries**:
+   - `/firestore.indexes.json` defines 6 composite indexes. Run `firebase deploy --only firestore:indexes` against the Firebase project so server-side sorted queries succeed without `FAILED_PRECONDITION`.
+4. **No Live Merchant Verification, Payment Processing, or Reward Fulfillment**:
+   - By design in Phase 3, `sandboxOnly: true`, `liveVerificationKillSwitch: true`, and `rewardIssuanceKillSwitch: true` remain enforced until Phase 4 agreements and legal counsel sign-off.
+
+## Resolved Since Phase 2
+- *Resolved*: Variable-length `cards[]` validation gaps -> Now enforced across all `cards[0..N-1]` by `server/validators/submissionValidator.ts`, while `firestore.rules` locks `/submissions` against direct client writes.
+- *Resolved*: Client-only submission throttling -> Now enforced server-side with rolling-window transactional `rateLimits` + edge middleware.

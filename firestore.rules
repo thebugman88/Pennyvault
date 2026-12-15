@@ -33,12 +33,18 @@ service cloud.firestore {
     }
 
     // Server-controlled administrator authority:
-    // Primary: Firebase Auth Custom Claim (`admin: true`) set via Firebase Admin SDK.
-    // Secondary: Verified document in `/admins/{uid}` created only by a custom-claim admin or Firebase Console.
-    // No hardcoded email addresses appear in client code or security rules.
+    // Controlled strictly via owner CLI custom claims or /admins/{uid} registry.
     function isAdmin() {
       return isVerifiedUser() && (
         request.auth.token.admin == true ||
+        request.auth.token.pvRole in [
+          'super_admin',
+          'admin',
+          'financial_operator',
+          'fraud_reviewer',
+          'customer_support',
+          'read_only_auditor'
+        ] ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -53,8 +59,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'displayName', 'email', 'photoURL', 'preferredRewardCategory',
           'emailNotifications', 'role', 'availablePoints', 'pendingPoints',
-          'lifetimeRecoveredCents', 'totalSubmissions', 'acceptedPolicyVersion',
-          'createdAt', 'updatedAt'
+          'reservedPoints', 'redeemedPoints', 'reversedPoints',
+          'fractionalRemainderHundredths', 'lifetimeRecoveredCents',
+          'totalSubmissions', 'acceptedPolicyVersion', 'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
@@ -63,78 +70,25 @@ service cloud.firestore {
         (!('acceptedPolicyVersion' in data) || (data.acceptedPolicyVersion is string && data.acceptedPolicyVersion.size() >= 1 && data.acceptedPolicyVersion.size() <= 32)) &&
         data.preferredRewardCategory in ['retail', 'dining', 'digital', 'charity'] &&
         data.emailNotifications is bool &&
-        data.role == 'member' &&
+        data.role in [
+          'member',
+          'super_admin',
+          'admin',
+          'financial_operator',
+          'fraud_reviewer',
+          'customer_support',
+          'read_only_auditor'
+        ] &&
         data.availablePoints is int && data.availablePoints >= 0 && data.availablePoints <= 10000000 &&
         data.pendingPoints is int && data.pendingPoints >= 0 && data.pendingPoints <= 10000000 &&
+        (!('reservedPoints' in data) || (data.reservedPoints is int && data.reservedPoints >= 0 && data.reservedPoints <= 10000000)) &&
+        (!('redeemedPoints' in data) || (data.redeemedPoints is int && data.redeemedPoints >= 0 && data.redeemedPoints <= 10000000)) &&
+        (!('reversedPoints' in data) || (data.reversedPoints is int && data.reversedPoints >= 0 && data.reversedPoints <= 10000000)) &&
+        (!('fractionalRemainderHundredths' in data) || (data.fractionalRemainderHundredths is int && data.fractionalRemainderHundredths >= 0 && data.fractionalRemainderHundredths < 100)) &&
         data.lifetimeRecoveredCents is int && data.lifetimeRecoveredCents >= 0 && data.lifetimeRecoveredCents <= 100000000 &&
         data.totalSubmissions is int && data.totalSubmissions >= 0 && data.totalSubmissions <= 100000 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
-    }
-
-    function expectedTierRate(cardCount) {
-      return cardCount >= 10 ? 80 : (cardCount >= 5 ? 75 : 70);
-    }
-
-    function isValidSubmission(data, submissionId) {
-      return data.keys().hasAll([
-          'id', 'userId', 'userEmail', 'userDisplayName', 'mode', 'status',
-          'isSyntheticTest', 'cardCount', 'grossCents', 'recoveryRatePercent',
-          'pennyPoints', 'platformRetainedCents', 'cards', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'userId', 'userEmail', 'userDisplayName', 'mode', 'status',
-          'isSyntheticTest', 'cardCount', 'grossCents', 'recoveryRatePercent',
-          'pennyPoints', 'platformRetainedCents', 'cards', 'reviewNote',
-          'reviewedBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.id is string && data.id == submissionId && isValidId(data.id) &&
-        data.userId is string && isValidId(data.userId) &&
-        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160 &&
-        data.userDisplayName is string && data.userDisplayName.size() >= 1 && data.userDisplayName.size() <= 80 &&
-        data.mode in ['individual', 'bulk'] &&
-        data.status in ['pending', 'approved', 'rejected'] &&
-        data.isSyntheticTest == true &&
-        data.cardCount is int && data.cardCount >= 1 && data.cardCount <= 25 &&
-        data.grossCents is int && data.grossCents >= data.cardCount && data.grossCents <= (data.cardCount * 200) &&
-        data.recoveryRatePercent == expectedTierRate(data.cardCount) &&
-        data.pennyPoints is int && data.pennyPoints >= 1 && data.pennyPoints <= data.grossCents &&
-        data.platformRetainedCents is int && data.platformRetainedCents >= 0 &&
-        (data.pennyPoints + data.platformRetainedCents) == data.grossCents &&
-        (data.pennyPoints * 100) >= (data.grossCents * data.recoveryRatePercent - 50) &&
-        (data.pennyPoints * 100) <= (data.grossCents * data.recoveryRatePercent + 50) &&
-        data.cards is list && data.cards.size() == data.cardCount && data.cards.size() <= 25 &&
-        data.cards[0] is map &&
-        data.cards[0].keys().hasAll(['merchant', 'testLabel', 'balanceCents']) &&
-        data.cards[0].keys().hasOnly(['merchant', 'testLabel', 'balanceCents']) &&
-        data.cards[0].merchant is string && data.cards[0].merchant.size() >= 1 && data.cards[0].merchant.size() <= 60 &&
-        data.cards[0].testLabel is string && data.cards[0].testLabel.size() >= 1 && data.cards[0].testLabel.size() <= 40 &&
-        data.cards[0].balanceCents is int && data.cards[0].balanceCents >= 1 && data.cards[0].balanceCents <= 200 &&
-        (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 300)) &&
-        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidTransaction(data, transactionId) {
-      return data.keys().hasAll([
-          'id', 'userId', 'submissionId', 'type', 'pointsDelta',
-          'grossCents', 'isSyntheticTest', 'createdBy', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'userId', 'submissionId', 'type', 'pointsDelta',
-          'grossCents', 'isSyntheticTest', 'note', 'createdBy', 'createdAt'
-        ]) &&
-        data.id is string && data.id == transactionId && isValidId(data.id) &&
-        data.userId is string && isValidId(data.userId) &&
-        data.submissionId is string && isValidId(data.submissionId) &&
-        data.type in ['credit_recovery', 'reversal', 'adjustment'] &&
-        data.pointsDelta is int && data.pointsDelta >= -100000 && data.pointsDelta <= 100000 &&
-        data.grossCents is int && data.grossCents >= 0 && data.grossCents <= 100000 &&
-        data.isSyntheticTest == true &&
-        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
-        data.createdBy is string && isValidId(data.createdBy) &&
-        data.createdAt is timestamp;
     }
 
     function isValidPolicyAcceptance(data, acceptanceId) {
@@ -152,77 +106,11 @@ service cloud.firestore {
         data.acceptedAt is timestamp;
     }
 
-    function isValidSupportRequest(data, requestId) {
-      return data.keys().hasAll([
-          'id', 'userId', 'senderName', 'senderEmail', 'topic',
-          'message', 'status', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'userId', 'senderName', 'senderEmail', 'topic',
-          'message', 'status', 'createdAt', 'updatedAt'
-        ]) &&
-        data.id is string && data.id == requestId && isValidId(data.id) &&
-        data.userId is string && isValidId(data.userId) &&
-        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
-        data.senderEmail is string && data.senderEmail.size() >= 3 && data.senderEmail.size() <= 160 &&
-        data.topic in ['general', 'sandbox_feedback', 'security', 'privacy_legal', 'accessibility'] &&
-        data.message is string && data.message.size() >= 10 && data.message.size() <= 1000 &&
-        data.status in ['open', 'reviewed', 'closed'] &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
+    // --- Collection Rules (Phase 3 Hardened Backend-First Model) ---
 
-    function isValidSecurityAudit(data, auditId) {
-      return data.keys().hasAll(['id', 'actorUid', 'action', 'targetPath', 'summary', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'actorUid', 'action', 'targetPath', 'summary', 'createdAt']) &&
-        data.id is string && data.id == auditId && isValidId(data.id) &&
-        data.actorUid is string && isValidId(data.actorUid) &&
-        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
-        data.targetPath is string && data.targetPath.size() >= 1 && data.targetPath.size() <= 200 &&
-        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidAppConfig(data, configId) {
-      return data.keys().hasAll([
-          'id', 'maxBalanceCents', 'minBalanceCents', 'tier1RatePercent',
-          'tier2RatePercent', 'tier3RatePercent', 'pointsPerDollar',
-          'maxCardsPerSubmission', 'dailySubmissionLimit', 'submissionCooldownSeconds',
-          'currentPolicyVersion', 'sandboxOnly', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'id', 'maxBalanceCents', 'minBalanceCents', 'tier1RatePercent',
-          'tier2RatePercent', 'tier3RatePercent', 'pointsPerDollar',
-          'maxCardsPerSubmission', 'dailySubmissionLimit', 'submissionCooldownSeconds',
-          'currentPolicyVersion', 'sandboxOnly', 'updatedAt'
-        ]) &&
-        data.id == configId && isValidId(configId) &&
-        data.maxBalanceCents is int && data.maxBalanceCents >= 1 && data.maxBalanceCents <= 200 &&
-        data.minBalanceCents is int && data.minBalanceCents >= 1 && data.minBalanceCents <= data.maxBalanceCents &&
-        data.tier1RatePercent is int && data.tier1RatePercent >= 50 && data.tier1RatePercent <= 95 &&
-        data.tier2RatePercent is int && data.tier2RatePercent >= 50 && data.tier2RatePercent <= 95 &&
-        data.tier3RatePercent is int && data.tier3RatePercent >= 50 && data.tier3RatePercent <= 95 &&
-        data.pointsPerDollar is int && data.pointsPerDollar == 100 &&
-        data.maxCardsPerSubmission is int && data.maxCardsPerSubmission >= 1 && data.maxCardsPerSubmission <= 50 &&
-        data.dailySubmissionLimit is int && data.dailySubmissionLimit >= 1 && data.dailySubmissionLimit <= 100 &&
-        data.submissionCooldownSeconds is int && data.submissionCooldownSeconds >= 0 && data.submissionCooldownSeconds <= 3600 &&
-        data.currentPolicyVersion is string && data.currentPolicyVersion.size() >= 1 && data.currentPolicyVersion.size() <= 32 &&
-        data.sandboxOnly is bool &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidAdminRecord(data, userId) {
-      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
-        data.uid is string && data.uid == userId && isValidId(data.uid) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
-        data.grantedBy is string && isValidId(data.grantedBy) &&
-        data.createdAt is timestamp;
-    }
-
-    // --- Collection Rules ---
-
-    // /users/{userId}: PII isolated to owner or verified admin
+    // /users/{userId}: PII isolated to owner or verified admin.
+    // Clients can initialize a zero-balance 'member' profile and edit UI preferences ONLY.
+    // Clients can NEVER modify Penny Points balances, fractional remainders, or RBAC roles.
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -232,8 +120,13 @@ service cloud.firestore {
         isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().email == request.auth.token.email &&
+        incoming().role == 'member' &&
         incoming().availablePoints == 0 &&
         incoming().pendingPoints == 0 &&
+        (!('reservedPoints' in incoming()) || incoming().reservedPoints == 0) &&
+        (!('redeemedPoints' in incoming()) || incoming().redeemedPoints == 0) &&
+        (!('reversedPoints' in incoming()) || incoming().reversedPoints == 0) &&
+        (!('fractionalRemainderHundredths' in incoming()) || incoming().fractionalRemainderHundredths == 0) &&
         incoming().lifetimeRecoveredCents == 0 &&
         incoming().totalSubmissions == 0 &&
         incoming().createdAt == request.time &&
@@ -241,27 +134,27 @@ service cloud.firestore {
 
       allow update: if isVerifiedUser() &&
         isValidId(userId) &&
+        isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().email == existing().email &&
         incoming().role == existing().role &&
+        incoming().availablePoints == existing().availablePoints &&
+        incoming().pendingPoints == existing().pendingPoints &&
+        incoming().lifetimeRecoveredCents == existing().lifetimeRecoveredCents &&
+        incoming().totalSubmissions == existing().totalSubmissions &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          isAdmin() ||
-          (
-            isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'photoURL', 'preferredRewardCategory',
-              'emailNotifications', 'acceptedPolicyVersion', 'updatedAt'
-            ])
-          )
-        );
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'preferredRewardCategory',
+          'emailNotifications', 'acceptedPolicyVersion', 'updatedAt'
+        ]);
 
       allow delete: if false;
     }
 
-    // /submissions/{submissionId}: Synthetic test trade-in records
+    // /submissions/{submissionId}: Backend-only writes (/api/v1/submissions & /api/v1/admin/submissions/*/transition)
+    // Ensures every card in cards[] is independently validated and server rate-limited.
     match /submissions/{submissionId} {
       allow get: if isValidId(submissionId) && isSignedIn() && (
         existing().userId == request.auth.uid || isAdmin()
@@ -269,43 +162,10 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.userId == request.auth.uid || isAdmin()
       );
-
-      allow create: if isVerifiedUser() &&
-        isValidId(submissionId) &&
-        isValidSubmission(incoming(), submissionId) &&
-        incoming().userId == request.auth.uid &&
-        incoming().userEmail == request.auth.token.email &&
-        incoming().status == 'pending' &&
-        !('reviewNote' in incoming()) &&
-        !('reviewedBy' in incoming()) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-
-      allow update: if isAdmin() &&
-        isValidId(submissionId) &&
-        isValidSubmission(incoming(), submissionId) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().userEmail == existing().userEmail &&
-        incoming().cardCount == existing().cardCount &&
-        incoming().grossCents == existing().grossCents &&
-        incoming().pennyPoints == existing().pennyPoints &&
-        incoming().platformRetainedCents == existing().platformRetainedCents &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'reviewNote', 'reviewedBy', 'updatedAt'
-        ]);
-
-      allow delete: if isVerifiedUser() &&
-        isValidId(submissionId) &&
-        (
-          isAdmin() ||
-          (existing().userId == request.auth.uid && existing().status == 'pending')
-        );
+      allow create, update, delete: if false;
     }
 
-    // /transactions/{transactionId}: Immutable Penny Points ledger
+    // /transactions/{transactionId}: Immutable, backend-only writes
     match /transactions/{transactionId} {
       allow get: if isValidId(transactionId) && isSignedIn() && (
         existing().userId == request.auth.uid || isAdmin()
@@ -313,24 +173,53 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.userId == request.auth.uid || isAdmin()
       );
-      allow create: if isAdmin() &&
-        isValidId(transactionId) &&
-        isValidTransaction(incoming(), transactionId) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time;
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
 
-    // /rewardCatalog/{rewardId}: Public preview catalog, admin-managed
+    // /ledgerEntries/{entryId}: Append-only authoritative Penny Points ledger (backend-only writes)
+    match /ledgerEntries/{entryId} {
+      allow get: if isValidId(entryId) && isSignedIn() && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+      allow create, update, delete: if false;
+    }
+
+    // /transactionStateHistory/{historyId}: Immutable lifecycle audit trail (backend-only writes)
+    match /transactionStateHistory/{historyId} {
+      allow get: if isValidId(historyId) && isSignedIn() && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+      allow create, update, delete: if false;
+    }
+
+    // /rateLimits/{limitKey}: Server-only rolling-window counters (admins read via backend/console)
+    match /rateLimits/{limitKey} {
+      allow get: if isValidId(limitKey) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // /idempotencyKeys/{idempotencyKey}: Strictly server-only deduplication store
+    match /idempotencyKeys/{idempotencyKey} {
+      allow read, write: if false;
+    }
+
+    // /rewardCatalog/{rewardId}: Public preview catalog, server-managed
     match /rewardCatalog/{rewardId} {
       allow get, list: if true;
-      allow create, update, delete: if isAdmin() && isValidId(rewardId);
+      allow create, update, delete: if false;
     }
 
-    // /merchantCompatibility/{merchantId}: Public compatibility directory, admin-managed
+    // /merchantCompatibility/{merchantId}: Public compatibility directory, server-managed
     match /merchantCompatibility/{merchantId} {
       allow get, list: if true;
-      allow create, update, delete: if isAdmin() && isValidId(merchantId);
+      allow create, update, delete: if false;
     }
 
     // /policyAcceptances/{acceptanceId}: Immutable policy consent logs
@@ -349,7 +238,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // /supportRequests/{requestId}: Contact and support tickets
+    // /supportRequests/{requestId}: Routed through rate-limited POST /api/v1/support
     match /supportRequests/{requestId} {
       allow get: if isValidId(requestId) && isSignedIn() && (
         existing().userId == request.auth.uid || isAdmin()
@@ -357,55 +246,27 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.userId == request.auth.uid || isAdmin()
       );
-      allow create: if isVerifiedUser() &&
-        isValidId(requestId) &&
-        isValidSupportRequest(incoming(), requestId) &&
-        incoming().userId == request.auth.uid &&
-        incoming().status == 'open' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isAdmin() &&
-        isValidId(requestId) &&
-        isValidSupportRequest(incoming(), requestId) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(requestId);
+      allow create, update, delete: if false;
     }
 
-    // /securityAudits/{auditId}: Admin-only security audit trail
+    // /securityAudits/{auditId}: Admin-only immutable security audit trail (backend-only writes)
     match /securityAudits/{auditId} {
       allow get, list: if isAdmin();
-      allow create: if isAdmin() &&
-        isValidId(auditId) &&
-        isValidSecurityAudit(incoming(), auditId) &&
-        incoming().actorUid == request.auth.uid &&
-        incoming().createdAt == request.time;
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
 
-    // /appConfig/{configId}: Public config readable, admin settings protected
+    // /appConfig/{configId}: Public config readable, super_admin updates via backend /api/v1/admin/config
     match /appConfig/{configId} {
       allow get: if isValidId(configId) && (configId == 'public' || isAdmin());
       allow list: if isAdmin();
-      allow create, update: if isAdmin() &&
-        isValidId(configId) &&
-        isValidAppConfig(incoming(), configId) &&
-        incoming().updatedAt == request.time;
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
 
-    // /admins/{userId}: Server-controlled admin authority
+    // /admins/{userId}: Owner CLI / Firebase Admin SDK controlled authority ONLY. Never client-writable.
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create, update: if isAdmin() &&
-        isValidId(userId) &&
-        isValidAdminRecord(incoming(), userId) &&
-        incoming().createdAt == request.time;
-      allow delete: if isAdmin() && isValidId(userId);
+      allow create, update, delete: if false;
     }
   }
 }

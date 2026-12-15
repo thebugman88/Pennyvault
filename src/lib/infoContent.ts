@@ -28,7 +28,7 @@ export const ABOUT_SECTIONS: InfoSectionItem[] = [
   },
   {
     heading: 'Current Development Stage',
-    body: 'PennyVault is currently in active pre-launch development (Phase 2). All trade-in workflows use synthetic test cards only. Real gift card credentials are not collected, live merchant balances are not verified, and real reward payouts are not yet active.',
+    body: 'PennyVault is currently in active pre-launch development (Phase 3 Trusted Backend & Sandbox). All trade-in workflows use synthetic test cards only. Real gift card credentials are not collected, live merchant balances are not verified, and real reward payouts are not yet active.',
   },
 ];
 
@@ -127,18 +127,18 @@ export const ROADMAP_MILESTONES: RoadmapMilestone[] = [
       'Landing experience, Google Sign-In, user dashboard, interactive calculator, individual/bulk synthetic trade-ins, rewards preview, and admin review queue.',
   },
   {
-    phase: 'Phase 2 · Active',
+    phase: 'Phase 2 · Complete',
     title: 'Documentation, Security Hardening, SEO & Legal Drafts',
-    statusLabel: 'Current Release',
+    statusLabel: 'Implemented',
     summary:
       'Custom-claim admin security rules, transaction ledger, policy consent logging, cost protection throttling, SEO routing/sitemap, public info pages, and 14 draft policy documents.',
   },
   {
-    phase: 'Phase 3 · Planned',
-    title: 'Server-Side API Gateway & Compliance Review',
-    statusLabel: 'Upcoming',
+    phase: 'Phase 3 · Active',
+    title: 'Trusted Backend, Financial Ledger & Security Enforcement',
+    statusLabel: 'Current Release',
     summary:
-      'Production backend Cloud Run / Cloud Functions API, automated balance verification architecture, legal counsel sign-off, and merchant integration sandboxes.',
+      'Versioned Express /api/v1 gateway, Firebase Admin SDK verification, 14-state atomic lifecycle engine, double-entry ledger, fractional remainder accounting, rate limiting, audit trails, and sandbox deployment infrastructure.',
   },
   {
     phase: 'Phase 4 · Future',

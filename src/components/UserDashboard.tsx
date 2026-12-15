@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, PlusCircle, Search, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { cancelSubmissionApi, formatApiErrorMessage } from '../lib/apiClient';
 import { checkSubmissionThrottle, DEFAULT_APP_CONFIG } from '../lib/appConfig';
-import { cancelPendingSubmission } from '../lib/firestoreService';
 import { centsToDollarsString, pointsToDollarsString } from '../lib/pennyMath';
 import { AppView, SubmissionStatus } from '../types/pennyvault';
 
@@ -10,35 +10,49 @@ interface UserDashboardProps {
   onNavigate: (view: AppView) => void;
 }
 
+const CANCELLABLE_STATES = new Set([
+  'draft',
+  'submitted',
+  'pending_verification',
+  'balance_verified',
+]);
+
 export function UserDashboard({ onNavigate }: UserDashboardProps) {
-  const { user, submissions, transactions, loadingData, signInWithGoogle } = useAuth();
+  const { user, profile, submissions, transactions, ledgerEntries, loadingData, signInWithGoogle } =
+    useAuth();
   const [statusFilter, setStatusFilter] = useState<'all' | SubmissionStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [cancelingId, setCancelingId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   const metrics = useMemo(() => {
-    let availablePoints = 0;
-    let pendingPoints = 0;
-    let lifetimeRecoveredCents = 0;
+    let fallbackAvailable = 0;
+    let fallbackPending = 0;
+    let fallbackRecoveredCents = 0;
     for (const sub of submissions) {
       if (sub.status === 'approved') {
-        availablePoints += sub.pennyPoints;
-        lifetimeRecoveredCents += sub.grossCents;
+        fallbackAvailable += sub.pennyPoints;
+        fallbackRecoveredCents += sub.grossCents;
       } else if (sub.status === 'pending') {
-        pendingPoints += sub.pennyPoints;
+        fallbackPending += sub.pennyPoints;
       }
     }
     const throttle = checkSubmissionThrottle({
       recentSubmissionTimestampsMs: submissions.map((s) => s.createdAtMs),
     });
+
     return {
-      availablePoints,
-      pendingPoints,
-      lifetimeRecoveredCents,
-      submissionCount: submissions.length,
+      availablePoints: profile ? profile.availablePoints : fallbackAvailable,
+      pendingPoints: profile ? profile.pendingPoints : fallbackPending,
+      reservedPoints: profile?.reservedPoints ?? 0,
+      redeemedPoints: profile?.redeemedPoints ?? 0,
+      reversedPoints: profile?.reversedPoints ?? 0,
+      fractionalRemainderHundredths: profile?.fractionalRemainderHundredths ?? 0,
+      lifetimeRecoveredCents: profile ? profile.lifetimeRecoveredCents : fallbackRecoveredCents,
+      submissionCount: profile ? Math.max(profile.totalSubmissions, submissions.length) : submissions.length,
       remainingDaily: throttle.remainingDaily,
     };
-  }, [submissions]);
+  }, [profile, submissions]);
 
   const filteredSubmissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -46,17 +60,21 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
       if (statusFilter !== 'all' && sub.status !== statusFilter) return false;
       if (!q) return true;
       const inId = sub.id.toLowerCase().includes(q);
+      const inLifecycle = (sub.lifecycleState ?? sub.status).toLowerCase().includes(q);
       const inCards = sub.cards.some(
         (c) => c.merchant.toLowerCase().includes(q) || c.testLabel.toLowerCase().includes(q)
       );
-      return inId || inCards;
+      return inId || inLifecycle || inCards;
     });
   }, [submissions, statusFilter, searchQuery]);
 
   async function handleCancelSubmission(submissionId: string) {
     setCancelingId(submissionId);
+    setCancelError(null);
     try {
-      await cancelPendingSubmission(submissionId);
+      await cancelSubmissionApi({ submissionId });
+    } catch (err) {
+      setCancelError(formatApiErrorMessage(err, 'Unable to cancel submission.'));
     } finally {
       setCancelingId(null);
     }
@@ -129,6 +147,9 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
           </p>
           <p className="text-xs font-mono text-[#9BA3B0] tabular-nums">
             {pointsToDollarsString(metrics.availablePoints)} reward value
+            {metrics.fractionalRemainderHundredths > 0
+              ? ` (+${metrics.fractionalRemainderHundredths}/100 carry)`
+              : ''}
           </p>
         </div>
 
@@ -138,7 +159,7 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
             {metrics.pendingPoints.toLocaleString('en-US')}
           </p>
           <p className="text-xs font-mono text-[#9BA3B0] tabular-nums">
-            {pointsToDollarsString(metrics.pendingPoints)} awaiting review
+            {pointsToDollarsString(metrics.pendingPoints)} awaiting verification
           </p>
         </div>
 
@@ -147,7 +168,11 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
           <p className="font-mono text-2xl sm:text-3xl font-bold text-[#F1F3F5] tabular-nums">
             {centsToDollarsString(metrics.lifetimeRecoveredCents)}
           </p>
-          <p className="text-xs text-[#9BA3B0]">Gross card value approved</p>
+          <p className="text-xs text-[#9BA3B0]">
+            {metrics.reservedPoints > 0 || metrics.redeemedPoints > 0 || metrics.reversedPoints > 0
+              ? `Reserved ${metrics.reservedPoints} · Redeemed ${metrics.redeemedPoints} · Reversed ${metrics.reversedPoints}`
+              : 'Gross card value issued'}
+          </p>
         </div>
 
         <div className="bg-[#181B21] border border-[#262B35] rounded-2xl p-5 space-y-1">
@@ -165,6 +190,15 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
           </button>
         </div>
       </div>
+
+      {cancelError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-[#2A1818] border border-[#7F2929] p-3.5 text-xs sm:text-sm text-[#FCA5A5]"
+        >
+          {cancelError}
+        </div>
+      )}
 
       {/* Submission History Section */}
       <section className="bg-[#181B21] border border-[#262B35] rounded-2xl overflow-hidden">
@@ -248,7 +282,7 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
                   <th className="py-3.5 px-4 font-medium text-right">Gross</th>
                   <th className="py-3.5 px-4 font-medium text-right">Rate</th>
                   <th className="py-3.5 px-4 font-medium text-right">Penny Points</th>
-                  <th className="py-3.5 px-4 font-medium">Status</th>
+                  <th className="py-3.5 px-4 font-medium">Lifecycle</th>
                   <th className="py-3.5 px-5 font-medium text-right">Action</th>
                 </tr>
               </thead>
@@ -260,6 +294,10 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
                       : sub.status === 'rejected'
                       ? 'text-[#F87171]'
                       : 'text-[#D89060]';
+                  const lifecycleLabel = (sub.lifecycleState ?? sub.status).replace(/_/g, ' ');
+                  const canCancel =
+                    sub.status === 'pending' &&
+                    (!sub.lifecycleState || CANCELLABLE_STATES.has(sub.lifecycleState));
 
                   return (
                     <tr key={sub.id} className="hover:bg-[#1C2028]/60 transition-colors">
@@ -276,6 +314,10 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
                         </p>
                         <p className="text-xs text-[#8E96A4] font-mono">
                           {sub.mode} · {sub.id.slice(0, 8)}
+                          {typeof sub.acquiredCardCount === 'number' &&
+                          sub.acquiredCardCount < sub.cardCount
+                            ? ` · ${sub.acquiredCardCount}/${sub.cardCount} acquired`
+                            : ''}
                         </p>
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono text-[#E5E7EB] tabular-nums">
@@ -290,17 +332,22 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
                       <td className="py-3.5 px-4 text-right font-mono font-semibold text-[#F1F3F5] tabular-nums">
                         {sub.pennyPoints.toLocaleString('en-US')} pts
                       </td>
-                      <td className={`py-3.5 px-4 text-xs font-semibold capitalize ${statusTone}`}>
-                        {sub.status}
+                      <td className="py-3.5 px-4">
+                        <span className={`text-xs font-semibold capitalize ${statusTone}`}>
+                          {sub.status}
+                        </span>
+                        <span className="block text-[11px] font-mono text-[#8E96A4] capitalize">
+                          {lifecycleLabel}
+                        </span>
                       </td>
                       <td className="py-3.5 px-5 text-right">
-                        {sub.status === 'pending' ? (
+                        {canCancel ? (
                           <button
                             type="button"
                             disabled={cancelingId === sub.id}
                             onClick={() => void handleCancelSubmission(sub.id)}
                             aria-label={`Cancel pending submission ${sub.id}`}
-                            className="p-2 rounded-lg text-[#8E96A4] hover:text-[#F87171] hover:bg-[#231B1E] transition-colors disabled:opacity-40"
+                            className="p-2 rounded-lg text-[#8E96A4] hover:text-[#F87171] hover:bg-[#231B1E] transition-colors disabled:opacity-40 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -317,19 +364,64 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
         )}
       </section>
 
-      {/* Points Transaction Ledger */}
+      {/* Append-Only Penny Points Ledger */}
       <section className="bg-[#181B21] border border-[#262B35] rounded-2xl overflow-hidden">
         <div className="p-5 border-b border-[#242832] flex items-center justify-between gap-4">
           <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
-            Penny Points Ledger
+            Penny Points Ledger (Append-Only)
           </h2>
           <span className="text-xs text-[#8E96A4]">Synthetic Sandbox Entries</span>
         </div>
 
-        {transactions.length === 0 ? (
+        {ledgerEntries.length === 0 && transactions.length === 0 ? (
           <p className="p-6 text-sm text-[#8E96A4]">
-            Approved synthetic submissions will record immutable credit entries here.
+            Pending reservations, issuances, cancellations, and adjustments are recorded here in
+            append-only order.
           </p>
+        ) : ledgerEntries.length > 0 ? (
+          <div className="divide-y divide-[#222630]">
+            {ledgerEntries.map((entry) => {
+              const displayDelta =
+                entry.pointsDelta !== 0 ? entry.pointsDelta : entry.pendingDelta;
+              const isPositive = displayDelta >= 0;
+              return (
+                <div
+                  key={entry.id}
+                  className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-medium text-[#F1F3F5] capitalize">
+                      {entry.entryType.replace(/_/g, ' ')}
+                    </p>
+                    <p className="text-xs text-[#8E96A4] truncate">
+                      {entry.reason} · Bal after: {entry.availablePointsAfter} avail /{' '}
+                      {entry.pendingPointsAfter} pending
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4 shrink-0">
+                    <span className="font-mono text-xs text-[#8E96A4] tabular-nums">
+                      {new Date(entry.createdAtMs).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </span>
+                    <span
+                      className={`font-mono text-sm font-semibold tabular-nums ${
+                        entry.pointsDelta > 0
+                          ? 'text-[#10B981]'
+                          : entry.pointsDelta < 0
+                          ? 'text-[#F87171]'
+                          : 'text-[#D89060]'
+                      }`}
+                    >
+                      {isPositive ? '+' : ''}
+                      {displayDelta.toLocaleString('en-US')} pts
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div className="divide-y divide-[#222630]">
             {transactions.map((tx) => (
@@ -352,8 +444,13 @@ export function UserDashboard({ onNavigate }: UserDashboardProps) {
                       day: 'numeric',
                     })}
                   </span>
-                  <span className="font-mono text-sm font-semibold text-[#10B981] tabular-nums">
-                    +{tx.pointsDelta.toLocaleString('en-US')} pts
+                  <span
+                    className={`font-mono text-sm font-semibold tabular-nums ${
+                      tx.pointsDelta >= 0 ? 'text-[#10B981]' : 'text-[#F87171]'
+                    }`}
+                  >
+                    {tx.pointsDelta >= 0 ? '+' : ''}
+                    {tx.pointsDelta.toLocaleString('en-US')} pts
                   </span>
                 </div>
               </div>

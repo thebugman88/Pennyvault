@@ -181,7 +181,7 @@ export function AppShell({ activeView, activePolicy, onNavigate, children }: App
               </p>
               <p className="leading-relaxed">
                 Every Penny Deserves a Second Chance. Micro-balance gift card recovery platform
-                currently operating in Phase 2 synthetic development mode.
+                currently operating in Phase 3 synthetic sandbox mode.
               </p>
               <p className="text-[11px] text-[#6B7280]">
                 All policies are drafts pending formal legal review before commercial launch.

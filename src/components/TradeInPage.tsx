@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Layers, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { createSyntheticSubmission } from '../lib/firestoreService';
+import {
+  formatApiErrorMessage,
+  inferCategoryForMerchant,
+  normalizeDraftCardWithCategory,
+  submitSyntheticBatchApi,
+} from '../lib/apiClient';
 import {
   calculateRecovery,
   centsToDollarsString,
@@ -9,7 +14,7 @@ import {
   validateCardBalanceCents,
 } from '../lib/pennyMath';
 import { SYNTHETIC_TEST_MERCHANTS, SYNTHETIC_TEST_PRESETS } from '../lib/syntheticCatalog';
-import { VALIDATION_LIMITS } from '../lib/validationConstants';
+import { RewardCategory, VALIDATION_LIMITS } from '../lib/validationConstants';
 import { AppView, SubmissionMode, TradeInCard } from '../types/pennyvault';
 
 interface TradeInPageProps {
@@ -18,35 +23,76 @@ interface TradeInPageProps {
   onNavigate: (view: AppView) => void;
 }
 
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `sub_${crypto.randomUUID().replace(/-/g, '')}`;
+  }
+  return `sub_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const CATEGORY_LABELS: Record<RewardCategory, string> = {
+  retail: 'Retail',
+  dining: 'Dining',
+  digital: 'Digital',
+  charity: 'Charity',
+};
+
 export function TradeInPage({
   initialDraftCards,
   onClearInitialDraft,
   onNavigate,
 }: TradeInPageProps) {
-  const { user, profile, submissions, signInWithGoogle } = useAuth();
+  const { user, profile, signInWithGoogle } = useAuth();
   const [mode, setMode] = useState<SubmissionMode>(
     initialDraftCards.length > 1 ? 'bulk' : 'individual'
   );
-  const [batchCards, setBatchCards] = useState<TradeInCard[]>(initialDraftCards);
+  const [batchCards, setBatchCards] = useState<Array<TradeInCard & { category: RewardCategory }>>(
+    () => initialDraftCards.map(normalizeDraftCardWithCategory)
+  );
 
   const [merchant, setMerchant] = useState<string>(SYNTHETIC_TEST_MERCHANTS[0]);
+  const [category, setCategory] = useState<RewardCategory>(
+    inferCategoryForMerchant(SYNTHETIC_TEST_MERCHANTS[0])
+  );
   const [testLabel, setTestLabel] = useState<string>('SYNTH-4810');
   const [balanceInput, setBalanceInput] = useState<string>('1.45');
+  const [batchIdempotencyKey, setBatchIdempotencyKey] = useState<string>(() =>
+    generateIdempotencyKey()
+  );
 
   const [formError, setFormError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submittedId, setSubmittedId] = useState<string | null>(null);
+  const [submittedResult, setSubmittedResult] = useState<{
+    id: string;
+    lifecycleState: string;
+    rateLimitRemaining?: number;
+  } | null>(null);
+
+  const priorRemainderHundredths = profile?.fractionalRemainderHundredths ?? 0;
 
   const breakdown = useMemo(
-    () => calculateRecovery(batchCards.map((c) => c.balanceCents)),
-    [batchCards]
+    () =>
+      calculateRecovery(
+        batchCards.map((c) => c.balanceCents),
+        { priorRemainderHundredths }
+      ),
+    [batchCards, priorRemainderHundredths]
   );
+
+  function rotateIdempotencyKey() {
+    setBatchIdempotencyKey(generateIdempotencyKey());
+  }
+
+  function handleMerchantChange(nextMerchant: string) {
+    setMerchant(nextMerchant);
+    setCategory(inferCategoryForMerchant(nextMerchant));
+  }
 
   function handleAddCard(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
-    setSubmittedId(null);
+    setSubmittedResult(null);
 
     if (batchCards.length >= VALIDATION_LIMITS.MAX_CARDS_PER_SUBMISSION) {
       setFormError(
@@ -60,6 +106,24 @@ export function TradeInPage({
       setFormError('Enter a synthetic test label (e.g. SYNTH-4810).');
       return;
     }
+    if (VALIDATION_LIMITS.PAN_LIKE_PATTERN.test(cleanLabel)) {
+      setFormError(
+        'Real gift card numbers or 13–19 digit payment numbers are blocked. Use synthetic labels like SYNTH-4810.'
+      );
+      return;
+    }
+    if (!VALIDATION_LIMITS.SYNTHETIC_LABEL_PATTERN.test(cleanLabel)) {
+      setFormError(
+        'Synthetic label must be 3–40 alphanumeric, dash, or underscore characters (e.g. SYNTH-4810).'
+      );
+      return;
+    }
+    if (
+      batchCards.some((c) => c.testLabel.toUpperCase() === cleanLabel.toUpperCase())
+    ) {
+      setFormError(`Synthetic identifier "${cleanLabel}" is already in this batch.`);
+      return;
+    }
 
     const parsedDollars = Number.parseFloat(balanceInput);
     const balanceCents = dollarsToCents(parsedDollars);
@@ -69,7 +133,8 @@ export function TradeInPage({
       return;
     }
 
-    const nextCard: TradeInCard = {
+    const nextCard: TradeInCard & { category: RewardCategory } = {
+      category,
       merchant: merchant.slice(0, VALIDATION_LIMITS.MERCHANT_MAX),
       testLabel: cleanLabel,
       balanceCents,
@@ -80,6 +145,7 @@ export function TradeInPage({
     } else {
       setBatchCards((prev) => [...prev, nextCard]);
     }
+    rotateIdempotencyKey();
 
     const nextNumber = Math.floor(1000 + ((batchCards.length + 1) * 137) % 8999);
     setTestLabel(`SYNTH-${nextNumber}`);
@@ -88,33 +154,49 @@ export function TradeInPage({
 
   function handleAddPresetBundle(count: number) {
     setFormError(null);
-    setSubmittedId(null);
+    setSubmittedResult(null);
     const availableSlots = VALIDATION_LIMITS.MAX_CARDS_PER_SUBMISSION - batchCards.length;
     if (availableSlots <= 0) {
-      setFormError(`Batch is already at the ${VALIDATION_LIMITS.MAX_CARDS_PER_SUBMISSION}-card limit.`);
+      setFormError(
+        `Batch is already at the ${VALIDATION_LIMITS.MAX_CARDS_PER_SUBMISSION}-card limit.`
+      );
       return;
     }
 
-    const additions = SYNTHETIC_TEST_PRESETS.slice(0, Math.min(count, availableSlots)).map(
-      (preset, index) => ({
+    const existingUpper = new Set(batchCards.map((c) => c.testLabel.toUpperCase()));
+    const additions: Array<TradeInCard & { category: RewardCategory }> = [];
+
+    for (let i = 0; i < SYNTHETIC_TEST_PRESETS.length && additions.length < Math.min(count, availableSlots); i += 1) {
+      const preset = SYNTHETIC_TEST_PRESETS[i];
+      let suffix = batchCards.length + i + 1;
+      let candidate = `${preset.testLabel}-${suffix}`;
+      while (existingUpper.has(candidate.toUpperCase())) {
+        suffix += 1;
+        candidate = `${preset.testLabel}-${suffix}`;
+      }
+      existingUpper.add(candidate.toUpperCase());
+      additions.push({
+        category: preset.category,
         merchant: preset.merchant,
-        testLabel: `${preset.testLabel}-${batchCards.length + index + 1}`,
+        testLabel: candidate,
         balanceCents: preset.balanceCents,
-      })
-    );
+      });
+    }
 
     setMode('bulk');
     setBatchCards((prev) => [...prev, ...additions]);
+    rotateIdempotencyKey();
     onClearInitialDraft();
   }
 
   function handleRemoveCard(index: number) {
     setBatchCards((prev) => prev.filter((_, i) => i !== index));
+    rotateIdempotencyKey();
   }
 
   async function handleSubmitBatch() {
     setSubmitError(null);
-    setSubmittedId(null);
+    setSubmittedResult(null);
 
     if (batchCards.length === 0) {
       setSubmitError('Add at least one synthetic test card before submitting.');
@@ -129,20 +211,21 @@ export function TradeInPage({
     setSubmitting(true);
     try {
       const effectiveMode: SubmissionMode = batchCards.length > 1 ? 'bulk' : mode;
-      const newId = await createSyntheticSubmission({
-        user,
-        profile,
+      const result = await submitSyntheticBatchApi({
         mode: effectiveMode,
         cards: batchCards,
-        recentTimestampsMs: submissions.map((s) => s.createdAtMs),
+        idempotencyKey: batchIdempotencyKey,
       });
-      setSubmittedId(newId);
+      setSubmittedResult({
+        id: result.submission.id,
+        lifecycleState: result.submission.lifecycleState ?? 'pending_verification',
+        rateLimitRemaining: result.rateLimitRemaining,
+      });
       setBatchCards([]);
+      rotateIdempotencyKey();
       onClearInitialDraft();
     } catch (error) {
-      setSubmitError(
-        error instanceof Error ? error.message : 'Unable to save synthetic submission.'
-      );
+      setSubmitError(formatApiErrorMessage(error, 'Unable to save synthetic submission.'));
     } finally {
       setSubmitting(false);
     }
@@ -157,7 +240,8 @@ export function TradeInPage({
             Synthetic Trade-In Sandbox
           </h1>
           <p className="text-sm sm:text-base text-[#9BA3B0]">
-            Test individual or bulk submissions using synthetic cards of $2.00 or less.
+            Test individual or bulk submissions using synthetic cards of $2.00 or less via the
+            authoritative backend API.
           </p>
         </div>
 
@@ -168,6 +252,7 @@ export function TradeInPage({
               setMode('individual');
               if (batchCards.length > 1) {
                 setBatchCards((prev) => prev.slice(0, 1));
+                rotateIdempotencyKey();
               }
             }}
             className={`min-h-[40px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -198,12 +283,13 @@ export function TradeInPage({
         <p className="leading-relaxed">
           <strong className="text-[#F1F3F5]">Synthetic Test Mode Active:</strong> Only submit
           synthetic placeholder labels (such as <span className="font-mono">SYNTH-4810</span>).
-          Do not enter real gift card numbers, PINs, or security codes.
+          13–19 digit payment numbers, real card PANs, and PINs are strictly rejected by server
+          validation.
         </p>
       </div>
 
       {/* Submission Confirmation */}
-      {submittedId && (
+      {submittedResult && (
         <div
           role="status"
           className="rounded-xl bg-[#15221D] border border-[#10B981]/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -215,7 +301,10 @@ export function TradeInPage({
                 Synthetic test batch logged to your vault
               </p>
               <p className="text-xs text-[#A3ABB8] font-mono mt-0.5">
-                Reference ID: {submittedId} · Status: Pending Review
+                Reference ID: {submittedResult.id} · Lifecycle: {submittedResult.lifecycleState}
+                {typeof submittedResult.rateLimitRemaining === 'number'
+                  ? ` · Daily Quota Left: ${submittedResult.rateLimitRemaining}`
+                  : ''}
               </p>
             </div>
           </div>
@@ -241,7 +330,7 @@ export function TradeInPage({
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5 sm:col-span-2">
+              <div className="space-y-1.5">
                 <label
                   htmlFor="tradein-merchant"
                   className="block text-xs font-medium text-[#A3ABB8]"
@@ -251,12 +340,33 @@ export function TradeInPage({
                 <select
                   id="tradein-merchant"
                   value={merchant}
-                  onChange={(e) => setMerchant(e.target.value)}
+                  onChange={(e) => handleMerchantChange(e.target.value)}
                   className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#111317] border border-[#2C323E] text-sm text-[#F1F3F5] focus:outline-none focus:border-[#C87A4B]"
                 >
                   {SYNTHETIC_TEST_MERCHANTS.map((m) => (
                     <option key={m} value={m}>
                       {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="tradein-category"
+                  className="block text-xs font-medium text-[#A3ABB8]"
+                >
+                  Card Category
+                </label>
+                <select
+                  id="tradein-category"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as RewardCategory)}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#111317] border border-[#2C323E] text-sm text-[#F1F3F5] focus:outline-none focus:border-[#C87A4B]"
+                >
+                  {VALIDATION_LIMITS.REWARD_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {CATEGORY_LABELS[cat]}
                     </option>
                   ))}
                 </select>
@@ -353,6 +463,7 @@ export function TradeInPage({
                   type="button"
                   onClick={() => {
                     setBatchCards([]);
+                    rotateIdempotencyKey();
                     onClearInitialDraft();
                   }}
                   className="text-xs text-[#9BA3B0] hover:text-[#F1F3F5]"
@@ -379,7 +490,9 @@ export function TradeInPage({
                   >
                     <div className="min-w-0">
                       <p className="font-medium text-[#F1F3F5] truncate">{card.merchant}</p>
-                      <p className="text-xs text-[#8E96A4] font-mono">{card.testLabel}</p>
+                      <p className="text-xs text-[#8E96A4] font-mono">
+                        {card.testLabel} · {CATEGORY_LABELS[card.category]}
+                      </p>
                     </div>
                     <div className="flex items-center gap-4 shrink-0">
                       <span className="font-mono font-semibold text-[#E5E7EB] tabular-nums">
@@ -444,6 +557,14 @@ export function TradeInPage({
                 {centsToDollarsString(breakdown.platformRetainedCents)}
               </span>
             </div>
+            {(priorRemainderHundredths > 0 || breakdown.fractionalRemainderHundredths > 0) && (
+              <div className="flex items-center justify-between text-xs pt-2 border-t border-[#222630]">
+                <span className="text-[#8E96A4]">Fractional Remainder Carry</span>
+                <span className="font-mono text-[#D89060] tabular-nums">
+                  {priorRemainderHundredths}/100 → {breakdown.fractionalRemainderHundredths}/100 pt
+                </span>
+              </div>
+            )}
           </div>
 
           {breakdown.tierInfo.nextTierRatePercent && (
@@ -455,9 +576,12 @@ export function TradeInPage({
           )}
 
           {submitError && (
-            <p role="alert" className="text-xs text-[#F87171]">
+            <div
+              role="alert"
+              className="rounded-xl bg-[#2A1818] border border-[#7F2929] p-3 text-xs text-[#FCA5A5]"
+            >
               {submitError}
-            </p>
+            </div>
           )}
 
           <button
@@ -467,7 +591,7 @@ export function TradeInPage({
             className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#C87A4B] hover:bg-[#D89060] disabled:opacity-40 disabled:cursor-not-allowed text-[#111317] font-semibold text-sm transition-colors cursor-pointer"
           >
             {submitting
-              ? 'Recording Test Submission...'
+              ? 'Validating & Recording Batch...'
               : user
               ? 'Submit Synthetic Batch'
               : 'Sign In with Google to Submit'}

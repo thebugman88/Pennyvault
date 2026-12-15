@@ -93,8 +93,8 @@ export function LegalPage({ policyKey, onSelectPolicy }: LegalPageProps) {
               Draft Policy — Requires Professional Legal Review Before Public Launch
             </p>
             <p className="text-xs sm:text-sm text-[#D1D5DB] leading-relaxed">
-              This document is an architectural draft for Phase 2 planning. It does not constitute
-              final legal advice or an active commercial contract.
+              This document is an architectural draft for pre-launch synthetic sandbox planning. It
+              does not constitute final legal advice or an active commercial contract.
             </p>
           </div>
 

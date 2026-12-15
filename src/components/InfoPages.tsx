@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { submitSupportRequest } from '../lib/firestoreService';
+import { formatApiErrorMessage, submitSupportTicketApi } from '../lib/apiClient';
 import { centsToDollarsString } from '../lib/pennyMath';
 import { SupportTopic, VALIDATION_LIMITS } from '../lib/validationConstants';
 import {
@@ -84,16 +84,15 @@ function ContactSupportSection() {
     setError(null);
     setTicketId(null);
     try {
-      const id = await submitSupportRequest({
-        user,
+      const result = await submitSupportTicketApi({
         senderName: senderName || profile?.displayName || user.displayName || 'Member',
         topic,
         message,
       });
-      setTicketId(id);
+      setTicketId(result.ticketId);
       setMessage('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send support request.');
+      setError(formatApiErrorMessage(err, 'Could not send support request.'));
     } finally {
       setSubmitting(false);
     }

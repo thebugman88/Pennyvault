@@ -1,3 +1,5 @@
+import type { EnvironmentMode } from './validationConstants.ts';
+
 export interface PennyVaultRuntimeConfig {
   maxBalanceCents: number;
   minBalanceCents: number;
@@ -8,10 +10,19 @@ export interface PennyVaultRuntimeConfig {
   maxCardsPerSubmission: number;
   dailySubmissionLimit: number;
   submissionCooldownSeconds: number;
+  bulkHourlyLimit: number;
+  supportDailyLimit: number;
+  supportCooldownSeconds: number;
+  apiRequestsPerMinute: number;
   dashboardPageSize: number;
   adminPageSize: number;
   currentPolicyVersion: string;
   sandboxOnly: boolean;
+  environmentMode: EnvironmentMode;
+  maintenanceMode: boolean;
+  submissionsSuspended: boolean;
+  liveVerificationKillSwitch: boolean;
+  rewardIssuanceKillSwitch: boolean;
 }
 
 export const DEFAULT_APP_CONFIG: PennyVaultRuntimeConfig = {
@@ -24,10 +35,19 @@ export const DEFAULT_APP_CONFIG: PennyVaultRuntimeConfig = {
   maxCardsPerSubmission: 25,
   dailySubmissionLimit: 10,
   submissionCooldownSeconds: 15,
+  bulkHourlyLimit: 6,
+  supportDailyLimit: 5,
+  supportCooldownSeconds: 60,
+  apiRequestsPerMinute: 120,
   dashboardPageSize: 20,
   adminPageSize: 25,
   currentPolicyVersion: '2026.12-draft-v2',
   sandboxOnly: true,
+  environmentMode: 'sandbox',
+  maintenanceMode: false,
+  submissionsSuspended: false,
+  liveVerificationKillSwitch: true,
+  rewardIssuanceKillSwitch: true,
 };
 
 export function checkSubmissionThrottle(params: {

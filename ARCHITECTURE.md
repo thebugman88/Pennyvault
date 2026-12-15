@@ -1,66 +1,42 @@
 # Architecture Overview
 
 ## 1. Technology Stack
-- **Frontend Framework**: React 19 + TypeScript (`strict` / bundler resolution)
-- **Build Tool**: Vite 8 (`vite.config.ts`) with Tailwind CSS v4 (`@tailwindcss/vite`)
-- **Animation & Icons**: `motion` (`motion/react`) and `lucide-react`
-- **Backend-as-a-Service**: Firebase v13 (Firebase Authentication + Cloud Firestore + optional Firebase App Check)
-- **Testing & Rule Verification**: Node built-in test runner via `tsx --test` and `@firebase/eslint-plugin-security-rules`
+- **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS v4, `motion`, `lucide-react`
+- **Backend API Gateway**: Node.js 22 native TypeScript execution (`server.ts`), Express 4, `cors`, `firebase-admin` (ADC)
+- **Database & Identity**: Firebase Authentication (Google Sign-In + Custom Claims RBAC) & Cloud Firestore (Named Enterprise/Native database + composite indexes)
+- **Testing & Rules Validation**: `tsx --test` (`node:test`), `@firebase/eslint-plugin-security-rules`, `@firebase/rules-unit-testing`
+- **Containerization**: Multi-stage Node 22 Cloud Run `Dockerfile`
 
-## 2. Directory Structure
+## 2. Repository Directory Structure
 ```text
 /
-├── public/
-│   ├── favicon.svg               # Copper/charcoal SVG brand icon
-│   ├── manifest.webmanifest      # Web app manifest
-│   ├── robots.txt                # Default crawl directives
-│   └── sitemap.xml               # Default public route sitemap
+├── server.ts                       # Unified Express API gateway + Vite dev / prod static server (port 3000)
+├── server/
+│   ├── adapters/                   # FirestoreVaultAdapter & InMemoryVaultAdapter
+│   ├── config/                     # env.ts, firebaseAdmin.ts (ADC), rbac.ts
+│   ├── middleware/                 # requestContext.ts, auth.ts, rateLimit.ts, errorHandler.ts
+│   ├── routes/v1/                  # healthRoutes, authRoutes, submissionRoutes, ledgerRoutes, adminRoutes
+│   ├── services/                   # vaultEngine, ledgerService, transactionStateMachine, rateLimitService, appConfigService, integrationService, healthService
+│   └── validators/                 # submissionValidator.ts + unit tests
+├── scripts/
+│   └── provision-admin.ts          # Owner-operated CLI for RBAC custom claims & /admins/{uid}
 ├── src/
-│   ├── assets/images/            # Generated visual assets copied to dist/
-│   ├── components/
-│   │   ├── AdminDashboard.tsx    # Admin review queue, KPIs, user table, cursor pagination
-│   │   ├── AppShell.tsx          # 3-zone desktop header, mobile bottom nav, structured footer
-│   │   ├── ErrorBoundary.tsx     # Top-level React error boundary
-│   │   ├── InfoPages.tsx         # 8 public informational pages + support request form
-│   │   ├── LandingPage.tsx       # Public landing page with tier overview & CTAs
-│   │   ├── LegalPage.tsx         # 14 draft policy views + versioned acknowledgement flow
-│   │   ├── PennyVaultLogo.tsx    # Inline SVG vault-and-penny brand logo
-│   │   ├── ProfileSettingsPage.tsx # Account preferences and sign-out
-│   │   ├── RewardCalculator.tsx  # Interactive single/bulk recovery estimator
-│   │   ├── RewardsPage.tsx       # Upcoming digital reward catalog preview
-│   │   ├── TradeInPage.tsx       # Individual & bulk synthetic card submission flow
-│   │   └── UserDashboard.tsx     # Points KPIs, daily quota, history, and Points Ledger
-│   ├── contexts/
-│   │   └── AuthContext.tsx       # Firebase Auth state, profile, submissions, transactions, admin flag
-│   ├── lib/
-│   │   ├── appCheck.ts           # Optional Firebase App Check (ReCaptchaV3Provider) initializer
-│   │   ├── appConfig.ts          # Runtime parameters, throttling logic, page sizes
-│   │   ├── appConfig.test.ts     # Unit tests for throttling & metadata cache
-│   │   ├── firebase.ts           # Firebase app, auth, Firestore initialization & error mapping
-│   │   ├── firestoreService.ts   # Firestore CRUD, batch commits, pagination, and subscriptions
-│   │   ├── infoContent.ts        # Public info copy, FAQs, roadmap milestones
-│   │   ├── legalPolicies.ts      # 14 draft legal policies with version tracking
-│   │   ├── metadataCache.ts      # Client-side TTL cache for non-sensitive public metadata
-│   │   ├── pennyMath.ts          # Integer-cent tier & Penny Points calculation engine
-│   │   ├── pennyMath.test.ts     # Unit tests for recovery calculation invariants
-│   │   ├── seo.ts                # Clean path routing, dynamic SEO meta, JSON-LD, noindex enforcement
-│   │   ├── syntheticCatalog.ts   # Synthetic test gift cards and preview rewards
-│   │   └── validationConstants.ts # Shared bounds, ID patterns, and enum definitions
-│   ├── types/
-│   │   └── pennyvault.ts         # Core TypeScript domain types
-│   ├── App.tsx                   # Path-based SPA router & AnimatePresence view switcher
-│   ├── index.css                 # Tailwind v4 import & custom font tokens
-│   └── main.tsx                  # React root mount
-├── DRAFT_firestore.rules         # Pre-deployment rules source copy
-├── firestore.rules               # Active deployed Firestore security rules
-├── firestore.rules.test.ts       # Automated adversarial rules invariant test suite
-├── firebase-blueprint.json       # Formal Firestore entity & collection schema blueprint
-├── firebase-applet-config.json   # Provisioned Firebase client config
-├── security_spec.md              # Security invariants & "Dirty Dozen" threat spec
-└── vite.config.ts                # Vite plugins including SEO file generation & asset bundling
+│   ├── components/                 # LandingPage, TradeInPage, UserDashboard, AdminDashboard, RewardCalculator, RewardsPage, ProfileSettingsPage, InfoPages, LegalPage, AppShell, ErrorBoundary, PennyVaultLogo
+│   ├── contexts/AuthContext.tsx    # Auth, profile, submissions, transactions, ledgerEntries, backendSession
+│   ├── lib/                        # apiClient.ts, firestoreService.ts, pennyMath.ts, appConfig.ts, validationConstants.ts, seo.ts, syntheticCatalog.ts, infoContent.ts, legalPolicies.ts, metadataCache.ts, appCheck.ts
+│   └── types/pennyvault.ts         # Shared frontend/backend TypeScript domain interfaces
+├── tests/
+│   └── firestore.emulator.test.ts  # @firebase/rules-unit-testing integration suite (requires Java)
+├── firestore.rules                 # Server-authoritative hardened Firestore security rules
+├── firestore.indexes.json          # Composite Firestore indexes
+├── firebase.json                   # Rules, indexes, and emulator configuration
+├── firebase-blueprint.json         # Formal entity & collection schema definitions
+├── Dockerfile & .dockerignore      # Cloud Run container build
+└── vite.config.ts                  # Vite SPA build + SEO robots.txt/sitemap.xml generation
 ```
 
-## 3. Routing & SEO Boundary
-`src/App.tsx` and `src/lib/seo.ts` implement clean path-based SPA routing using `window.history.pushState` and `popstate` (preserving backward compatibility with legacy `?view=` or `#hash` URLs).
-- **Public Routes (`index, follow`)**: `/`, `/about`, `/how-it-works`, `/calculator`, `/trade-in`, `/rewards`, `/supported-cards`, `/penny-points`, `/security-trust`, `/faq`, `/coming-soon`, `/contact`, and `/legal/*`.
-- **Private Routes (`noindex, nofollow`)**: `/dashboard`, `/profile`, and `/admin`.
+## 3. Request & Data Authority Flow
+1. Public discovery (`/`, `/about`, `/calculator`, `/rewards`, `/legal/*`) renders immediately with route-specific SEO metadata and `index, follow` directives; private views (`/dashboard`, `/profile`, `/admin`) enforce `noindex, nofollow`.
+2. Authenticated members obtain a Firebase ID token via Google Sign-In (`email_verified === true`), attach it via `src/lib/apiClient.ts` (`Authorization: Bearer <token>`), and submit batches to `POST /api/v1/submissions`.
+3. `server.ts` validates every card in `cards[]`, checks rolling-window rate limits + idempotency keys, executes atomic Firestore transactions through `vaultEngine.ts`, and updates `/submissions`, `/ledgerEntries`, `/transactionStateHistory`, `/securityAudits`, and `/users/{uid}`.
+4. Direct client writes to financial, submission, rate-limit, ledger, and governance collections are blocked (`if false;`) by `firestore.rules`.

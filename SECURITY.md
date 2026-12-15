@@ -1,49 +1,23 @@
-# Security Architecture & Audit Report
+# Security Architecture & Enforcement Report
 
-## 1. Threat Model & Core Invariants
-PennyVault protects user identity, synthetic submission integrity, administrator privileges, and Cloud Firestore budgets through server-enforced rules and client validation.
+## 1. Defense-in-Depth Model
+PennyVault enforces security across four layers:
+1. **Authentication & RBAC (`server/middleware/auth.ts`, `server/config/rbac.ts`)**:
+   - Protected `/api/v1` endpoints verify Firebase ID tokens via `firebase-admin/auth` (`verifyIdToken`) and require `email_verified === true`.
+   - Zero hardcoded admin emails or UIDs exist in code or `firestore.rules`. Roles (`super_admin`, `admin`, `financial_operator`, `fraud_reviewer`, `customer_support`, `read_only_auditor`) are enforced through custom claims + `/admins/{uid}` + permission matrix checks.
+2. **Input & Bulk Array Validation (`server/validators/submissionValidator.ts`)**:
+   - Independently validates every element `cards[0..N-1]` (`category`, `merchant`, `testLabel` format, `balanceCents` integer `1..200`), rejects unexpected keys, rejects 13–19 digit PAN-like inputs (`PAN_LIKE_PATTERN`), and blocks duplicate synthetic IDs within batches and active user history.
+3. **Hardened `firestore.rules` (Phase 3 Server-Authoritative Locks)**:
+   - Direct client writes are **blocked** (`allow create, update, delete: if false;`) on `/submissions`, `/transactions`, `/ledgerEntries`, `/transactionStateHistory`, `/rateLimits`, `/idempotencyKeys`, `/supportRequests`, `/securityAudits`, `/appConfig`, `/admins`, `/rewardCatalog`, and `/merchantCompatibility`.
+   - `/users/{userId}` enforces strict allowlists preventing users from modifying `role`, `availablePoints`, `pendingPoints`, `reservedPoints`, `redeemedPoints`, `reversedPoints`, `fractionalRemainderHundredths`, `lifetimeRecoveredCents`, or `totalSubmissions`.
+   - Catch-all rule `match /{document=**} { allow read, write: if false; }` remains enforced.
+4. **Transport, Logging & Abuse Controls**:
+   - Restrictive `CORS_ALLOWED_ORIGINS`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `COOP: same-origin-allow-popups`, `15s` request timeouts, `X-Request-Id` correlation headers, redacted JSON logging, in-memory edge rate limits, and atomic Firestore `rateLimits` + `idempotencyKeys`.
 
-1. **Identity & Privilege Separation**:
-   - All authenticated actions require `request.auth != null && request.auth.token.email_verified == true`.
-   - `/users/{userId}` initializes strictly with `role: 'member'`, `availablePoints: 0`, `pendingPoints: 0`, `lifetimeRecoveredCents: 0`, and `totalSubmissions: 0`.
-   - Users cannot elevate `role`, modify their own points, or bypass `acceptedPolicyVersion` formatting.
-2. **Server-Controlled Admin Authority**:
-   - Hardcoded admin emails from Phase 1 were **completely removed** from `firestore.rules` and `src/lib/firestoreService.ts`.
-   - `isAdmin()` enforces `isVerifiedUser() && (request.auth.token.admin == true || exists(/databases/$(database)/documents/admins/$(request.auth.uid)))`.
-   - `/admins/{uid}` is never writable by non-admin clients.
-3. **Financial & Math Integrity**:
-   - `isValidSubmission()` enforces `isSyntheticTest == true`, `status == 'pending'`, `1 <= cardCount <= 25`, `grossCents <= cardCount * 200`, exact tier rate (`70`/`75`/`80`), `pennyPoints + platformRetainedCents == grossCents`, and integer rounding bounds:
-     `pennyPoints * 100 >= grossCents * recoveryRatePercent - 50` and `<= grossCents * recoveryRatePercent + 50`.
-   - Approved/rejected submissions are locked against non-admin mutation or deletion.
-4. **Immutable Ledger & Audit Trail**:
-   - `/transactions/{txId}` and `/securityAudits/{auditId}` are readable only by owners (for transactions) or admins (for both) and writable **only** by verified administrators.
-5. **Default-Deny Net & Allowlists**:
-   - All collections enforce `keys().hasAll(...)` and `keys().hasOnly(...)` against shadow fields, paired with `match /{document=**} { allow read, write: if false; }`.
+## 2. Starter Tier Preview IAM Constraint (Honest Status)
+- `verifyIdToken()` works in all environments.
+- On AI Studio Starter Tier preview containers without GCP IAM permissions for `firebase-admin` (`Cloud Datastore User` / `Firebase Auth Admin`), server-side Firestore Admin writes and CLI `setCustomUserClaims()` return `7 PERMISSION_DENIED`, which the API surfaces transparently as `503 IAM_RESTRICTED`.
+- Deploying `Dockerfile` to Cloud Run (or running with owner ADC credentials) resolves this IAM constraint immediately with zero code changes.
 
-## 2. Firebase App Check Preparation
-`/src/lib/appCheck.ts` integrates `initializeAppCheck` (`ReCaptchaV3Provider`) safely when `VITE_FIREBASE_APPCHECK_SITE_KEY` is configured. Until a reCAPTCHA v3 site key is registered in the Firebase Console by the project owner, App Check stays dormant so local/preview testing continues cleanly without breaking auth.
-
-## 3. Known Security Limitations Requiring Future Server Runtime (Phase 3)
-1. **Starter Tier Admin SDK IAM Limitation**: AI Studio's Starter Tier preview server runs without Firebase project IAM permissions, so `firebase-admin` cannot mint custom claims (`{ admin: true }`) or run privileged backend endpoints inside this preview sandbox.
-2. **Variable-Length Array Element Inspection**: Firestore Security Rules v2 cannot loop over arbitrary-length arrays (`cards[1..24]`). Rules verify `cards[0]` strictly and enforce `grossCents <= cardCount * 200`; per-card element validation (`1 <= balanceCents <= 200`) across indices `1..N-1` is enforced client-side today and must be duplicated in a Phase 3 server API endpoint before accepting real submissions.
-3. **Server-Side Rate Limiting**: Current daily submission caps (`10/24h`) and cooldowns (`15s`) are enforced client-side via `checkSubmissionThrottle`. Server-enforced counters in Cloud Functions / Express API are planned for Phase 3.
-
-## 4. Assigning Administrator Privileges (Owner Action Required)
-Run the snippet below from a trusted local machine or Cloud Shell authenticated with Firebase Admin SDK credentials for project `project-90e9551b-d29a-4e8d-b86`:
-
-```js
-import admin from 'firebase-admin';
-admin.initializeApp();
-
-const targetUid = 'REPLACE_WITH_ADMIN_FIREBASE_UID';
-const targetEmail = 'REPLACE_WITH_ADMIN_EMAIL';
-
-await admin.auth().setCustomUserClaims(targetUid, { admin: true });
-await admin.firestore().collection('admins').doc(targetUid).set({
-  uid: targetUid,
-  email: targetEmail,
-  grantedBy: 'owner-bootstrap-cli',
-  createdAt: admin.firestore.FieldValue.serverTimestamp(),
-});
-```
-After running, the admin user must sign out and sign back in so the refreshed ID token includes `admin: true`.
+## 3. Admin Assignment
+See [`ADMIN_SETUP.md`](./ADMIN_SETUP.md) for the exact `/scripts/provision-admin.ts` CLI workflow.

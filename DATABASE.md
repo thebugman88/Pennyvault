@@ -1,31 +1,28 @@
 # Database Architecture (`Cloud Firestore`)
 
-All entity schemas are formally defined in `/firebase-blueprint.json` and enforced by `/firestore.rules`.
+All entity schemas are defined in `/firebase-blueprint.json`, indexes in `/firestore.indexes.json`, and security enforcement in `/firestore.rules`.
 
 ## 1. Provisioned Database
 - **Engine**: Google Cloud Firestore (Native Mode)
-- **Named Database ID**: `ai-studio-pennyvault-f914fc28-fe5e-4bb8-b5e5-57358aa23884` (configured via `/firebase-applet-config.json`)
+- **Named Database ID**: `ai-studio-pennyvault-f914fc28-fe5e-4bb8-b5e5-57358aa23884`
 
-## 2. Collections Overview
+## 2. Collections & Access Boundaries
+| Collection | Purpose | Client Read | Client Write | Backend Write |
+|---|---|---|---|---|
+| `/users/{userId}` | Profile, role, preferences, summary point balances & remainder hundredths | Owner or Admin | Create initial `0`-balance member; update profile prefs + `acceptedPolicyVersion` only | Atomic balance, remainder & submission count updates |
+| `/submissions/{id}` | Individual & bulk synthetic card batches + 14-state lifecycle | Owner or Admin | **Denied** (`if false;`) | Full validation, creation, transitions |
+| `/ledgerEntries/{id}` | Append-only immutable point accounting ledger (`7` entry types) | Owner or Admin | **Denied** (`if false;`) | Atomic append only |
+| `/transactions/{id}` | Summary point credit/reversal/adjustment records | Owner or Admin | **Denied** (`if false;`) | Atomic append only |
+| `/transactionStateHistory/{id}` | Chronological 14-state lifecycle transition audit log | Owner or Admin | **Denied** (`if false;`) | Atomic append only |
+| `/rateLimits/{key}` | Rolling-window & cooldown counters | Admin only | **Denied** (`if false;`) | Transactional read/write |
+| `/idempotencyKeys/{key}` | Operation deduplication tokens | **Denied** | **Denied** (`if false;`) | Transactional read/write |
+| `/supportRequests/{id}` | Verified user support & security tickets | Owner or Admin | **Denied** (`if false;`) | Transactional create with rate limit |
+| `/policyAcceptances/{id}` | Timestamped draft legal policy acknowledgements | Owner or Admin | Owner creates (immutable) | Supported |
+| `/securityAudits/{id}` | Privileged operations & review audit trail | Admin only | **Denied** (`if false;`) | Atomic append only |
+| `/appConfig/{configId}` | Runtime tiers, caps, rate limits, environment & kill switches | Public | **Denied** (`if false;`) | `super_admin` updates |
+| `/admins/{userId}` | Restricted RBAC administrator registry | Admin or own UID check | **Denied** (`if false;`) | `/scripts/provision-admin.ts` CLI |
+| `/rewardCatalog/{id}` | Preview digital reward catalog | Public | **Denied** | Admin SDK seed/manage |
+| `/merchantCompatibility/{id}` | Synthetic merchant compatibility directory | Public | **Denied** | Admin SDK seed/manage |
 
-| Collection | Purpose | Read Access | Write Access |
-|---|---|---|---|
-| `/users/{userId}` | Profile, preferences, policy version, summary point balances | Owner or Admin | Owner creates/updates preferences only; Admin updates balances |
-| `/submissions/{submissionId}` | Individual & bulk synthetic card submissions (`mode: individual \| bulk`) | Owner or Admin | Owner creates `pending` (`isSyntheticTest: true`) & deletes `pending`; Admin approves/rejects |
-| `/transactions/{txId}` | Immutable Penny Points credit/reversal ledger | Owner or Admin | Admin only |
-| `/rewardCatalog/{rewardId}` | Upcoming digital reward preview catalog | Public | Admin only |
-| `/merchantCompatibility/{merchantId}` | Synthetic merchant compatibility directory | Public | Admin only |
-| `/policyAcceptances/{accId}` | Timestamped user acknowledgements of versioned policies | Owner or Admin | Owner creates (immutable thereafter) |
-| `/supportRequests/{reqId}` | Contact & support tickets tied to verified UID | Owner or Admin | Verified User creates `open` ticket; Admin updates/deletes |
-| `/securityAudits/{auditId}` | Privileged operations & review audit trail | Admin only | Admin creates (immutable) |
-| `/appConfig/{configId}` | Configurable recovery tiers, balance caps, throttling limits | Public | Admin only |
-| `/admins/{userId}` | Restricted administrator registry | Admin or own UID check | Restricted (existing Admin or CLI Admin SDK) |
-
-## 3. Query & Index Strategy
-1. **Composite Index Avoidance on User Listeners**: `subscribeUserSubmissions`, `subscribeUserTransactions`, and `fetchUserPolicyAcceptances` filter by `where('userId', '==', uid)` + `limit(...)` and sort by `createdAtMs` in memory to prevent `FAILED_PRECONDITION` errors on freshly provisioned Firestore databases.
-2. **Cursor Pagination on Admin Queue**: `adminFetchPlatformData` uses single-field `orderBy('createdAt', 'desc')` + `startAfter(lastSubmissionSnap)` + `limit(pageSize + 1)` to keep admin reads bounded (`25` per page).
-
-## 4. Cost Protection Rules
-- Bounded queries (`limit(20)`, `limit(25)`, `limit(30)`, `limit(100)`).
-- Client-side TTL cache (`src/lib/metadataCache.ts`) for `/appConfig/public` (`5` minutes TTL).
-- Client submission throttling (`10` submissions per `24h`, `15s` cooldown).
+## 3. Composite Indexes (`/firestore.indexes.json`)
+Six composite indexes support server-side filtered + chronological queries across `submissions`, `ledgerEntries`, `transactions`, `transactionStateHistory`, `policyAcceptances`, and `supportRequests`. Deploy via `firebase deploy --only firestore:indexes`.

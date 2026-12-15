@@ -59,6 +59,7 @@ export function RewardCalculator({ onSendToTradeIn }: RewardCalculatorProps) {
   function handleTransferToTradeIn() {
     if (activeBalances.length === 0) return;
     const generated: TradeInCard[] = activeBalances.map((balanceCents, idx) => ({
+      category: 'dining',
       merchant: 'Northstar Coffee (Test)',
       testLabel: `CALC-${String(idx + 1).padStart(3, '0')}`,
       balanceCents,

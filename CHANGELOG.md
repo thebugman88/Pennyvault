@@ -1,30 +1,36 @@
 # Changelog
 
-## Phase 2 — Documentation, Security, SEO & Legal Foundation
+## Phase 3 — Trusted Backend, Database Architecture & Security Enforcement
 ### Added
-- **Security & Cost Controls**:
-  - Added `/src/lib/appConfig.ts` (`DEFAULT_APP_CONFIG`, `checkSubmissionThrottle`), `/src/lib/metadataCache.ts`, and `/src/lib/appCheck.ts`.
-  - Expanded `firebase-blueprint.json` and `firestore.rules` with `/transactions`, `/rewardCatalog`, `/merchantCompatibility`, `/policyAcceptances`, `/supportRequests`, `/securityAudits`, and `/appConfig`.
-  - Added `/src/lib/appConfig.test.ts` and expanded `firestore.rules.test.ts` to cover custom-claim admin rules and rounding-bypass rejection.
-- **SEO & Public Pages**:
-  - Added `/src/lib/seo.ts`, `/public/favicon.svg`, `/public/manifest.webmanifest`, `/public/robots.txt`, `/public/sitemap.xml`, and dynamic SEO middleware in `vite.config.ts`.
-  - Added `/src/lib/infoContent.ts` and `/src/components/InfoPages.tsx` (8 public informational pages + authenticated support ticket submission).
-  - Added `/src/lib/legalPolicies.ts` and `/src/components/LegalPage.tsx` (14 draft policy documents + versioned user consent logging).
+- **Express + TypeScript Backend Gateway (`server.ts`, `/server/*`)**:
+  - Modular `/api/v1` endpoints: `/health`, `/config`, `/merchants`, `/auth/session`, `/submissions`, `/submissions/:id/cancel`, `/submissions/:id/history`, `/ledger/me`, `/support`, and `/admin/*` (`overview`, `submissions/:id/transition`, `ledger/adjust`, `config`, `audits`, `rate-limits`, `integrations`).
+  - Firebase Admin SDK ADC initialization (`server/config/firebaseAdmin.ts`), 6-role RBAC permission matrix (`server/config/rbac.ts`), restrictive CORS, security headers, request timeouts, `X-Request-Id` correlation headers, redacted JSON logging, and `503 IAM_RESTRICTED` mapping.
+- **Bulk Validation, Ledger, State Machine & Rate Limiting**:
+  - Full per-element bulk validation (`server/validators/submissionValidator.ts`) rejecting PAN-like strings, duplicates, invalid categories, and non-integer/out-of-range cents.
+  - Fixed-precision fractional remainder accounting (`src/lib/pennyMath.ts`, `server/services/ledgerService.ts`), 14-state Transaction State Machine (`server/services/transactionStateMachine.ts`), and read-before-write atomic `vaultEngine.ts` supporting partial acquisition recalculation.
+  - Rolling-window + cooldown rate limiting (`server/services/rateLimitService.ts`, `server/middleware/rateLimit.ts`) and operation idempotency keys.
+- **CLI, Indexes, Emulator Tests & Containerization**:
+  - Owner CLI `/scripts/provision-admin.ts` for `--grant`, `--revoke`, `--inspect` with `--dry-run`.
+  - Added `/firestore.indexes.json`, `/firebase.json`, `/tests/firestore.emulator.test.ts` (`@firebase/rules-unit-testing`), `/Dockerfile`, and `/.dockerignore`.
+- **Frontend API Client & Phase 3 UI Integration**:
+  - Added `/src/lib/apiClient.ts`; updated `TradeInPage.tsx`, `UserDashboard.tsx`, `InfoPages.tsx`, `AdminDashboard.tsx`, `AuthContext.tsx`, and `firestoreService.ts`.
 - **Documentation**:
-  - Created 20 repository documentation files covering architecture, database schema, security, privacy, compliance, business model, deployment, testing, and readiness.
+  - Created `BACKEND.md`, `ADMIN_SETUP.md`, `FINANCIAL_LEDGER.md`, `SANDBOX.md`, `MIGRATION.md`, and `COST_ANALYSIS.md`; updated all 17 existing documentation/config files.
 
 ### Changed
-- Removed hardcoded bootstrap admin email from `firestore.rules` and `src/lib/firestoreService.ts`; enforced `request.auth.token.admin == true || exists(/databases/$(database)/documents/admins/$(request.auth.uid))`.
-- Strengthened `firestore.rules` `isValidSubmission` with integer rounding-bounds validation (`pennyPoints * 100` within `+-50` of `grossCents * recoveryRatePercent`).
-- Upgraded `src/App.tsx` and `src/components/AppShell.tsx` from hash-only routing to clean path-based SPA routing with dynamic metadata and structured footer navigation.
-- Updated `src/components/UserDashboard.tsx` to display the immutable Points Ledger and daily sandbox quota, and updated `src/components/AdminDashboard.tsx` with cursor-paginated submission loading (`startAfter`).
+- Upgraded `firestore.rules` (and deployed via `fax.DeployRules`) to lock `/submissions`, `/transactions`, `/ledgerEntries`, `/transactionStateHistory`, `/rateLimits`, `/idempotencyKeys`, `/supportRequests`, `/securityAudits`, `/appConfig`, and `/admins` against direct client writes.
+- Updated `package.json` scripts (`"dev": "tsx server.ts"`, `"start": "node server.ts"`, `"lint:rules"`, `"test"`, `"test:emulator"`) and verified native Node 22 TypeScript execution (`node server.ts`).
 
 ### Fixed
-- Fixed integer-rounding exploit gap in `firestore.rules` where Phase 1 rules only checked `pennyPoints <= grossCents`.
-- Fixed topic enum alignment across `InfoPages.tsx`, `validationConstants.ts`, and `firestore.rules` (`supportRequests`).
+- Resolved Phase 2 `KNOWN_ISSUES.md` items #2 and #3 (variable-length `cards[]` element validation and client-only throttling) via authoritative Express API endpoints and server-enforced transactional counters.
+
+---
+
+## Phase 2 — Documentation, Security, SEO & Legal Foundation
+- Removed hardcoded bootstrap admin email; added integer rounding bounds in `firestore.rules`.
+- Added clean path-based SPA routing, SEO infrastructure, 8 public info pages, 14 draft policy pages, and 20 documentation files.
 
 ---
 
 ## Phase 1 — Initial Foundation
-- Implemented Landing Page, Google Sign-In, User Dashboard, Synthetic Trade-In (Individual & Bulk), Reward Calculator, Upcoming Rewards Preview, Profile Settings, and initial Admin Console.
-- Established integer-cent recovery calculations (`pennyMath.ts`) and initial Firestore schema/rules.
+- Implemented Landing Page, Google Sign-In, User Dashboard, Synthetic Trade-In, Reward Calculator, Upcoming Rewards Preview, Profile Settings, and initial Admin Console.

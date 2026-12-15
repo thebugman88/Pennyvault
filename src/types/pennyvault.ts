@@ -1,4 +1,12 @@
-import { RewardCategory, SupportTopic } from '../lib/validationConstants';
+import type {
+  AdminRole,
+  EnvironmentMode,
+  LedgerEntryType,
+  RewardCategory,
+  SupportTopic,
+  TransactionLifecycleState,
+  UserRole,
+} from '../lib/validationConstants.ts';
 
 export type AppView =
   | 'landing'
@@ -35,6 +43,7 @@ export type LegalPolicyKey =
   | 'accessibility';
 
 export interface TradeInCard {
+  category?: RewardCategory;
   merchant: string;
   testLabel: string;
   balanceCents: number;
@@ -50,12 +59,21 @@ export interface TradeInSubmission {
   userDisplayName: string;
   mode: SubmissionMode;
   status: SubmissionStatus;
+  lifecycleState?: TransactionLifecycleState;
+  environment?: EnvironmentMode;
   isSyntheticTest: true;
   cardCount: number;
+  acquiredCardCount?: number;
+  acquiredCardIndices?: number[];
   grossCents: number;
+  acquiredGrossCents?: number;
   recoveryRatePercent: number;
   pennyPoints: number;
+  pendingPointsReserved?: number;
+  exactPointsHundredths?: number;
+  fractionalRemainderHundredths?: number;
   platformRetainedCents: number;
+  idempotencyKey?: string;
   cards: TradeInCard[];
   reviewNote?: string;
   reviewedBy?: string;
@@ -68,11 +86,67 @@ export interface PointTransaction {
   userId: string;
   submissionId: string;
   type: 'credit_recovery' | 'reversal' | 'adjustment';
+  ledgerType?: LedgerEntryType;
   pointsDelta: number;
+  remainderDeltaHundredths?: number;
+  balanceAfterPoints?: number;
   grossCents: number;
   isSyntheticTest: true;
+  environment?: EnvironmentMode;
+  idempotencyKey?: string;
   note?: string;
   createdBy: string;
+  createdAtMs: number;
+}
+
+export interface LedgerEntryRecord {
+  id: string;
+  userId: string;
+  submissionId?: string;
+  entryType: LedgerEntryType;
+  pointsDelta: number;
+  pendingDelta: number;
+  reservedDelta: number;
+  redeemedDelta: number;
+  reversedDelta: number;
+  remainderHundredthsDelta: number;
+  availablePointsAfter: number;
+  pendingPointsAfter: number;
+  reservedPointsAfter: number;
+  redeemedPointsAfter: number;
+  reversedPointsAfter: number;
+  fractionalRemainderHundredthsAfter: number;
+  isSyntheticTest: true;
+  environment: EnvironmentMode;
+  idempotencyKey: string;
+  actorUid: string;
+  reason: string;
+  createdAtMs: number;
+}
+
+export interface TransactionStateHistoryRecord {
+  id: string;
+  submissionId: string;
+  userId: string;
+  previousState: TransactionLifecycleState;
+  newState: TransactionLifecycleState;
+  actorUid: string;
+  actorRole: UserRole;
+  reason: string;
+  txId?: string;
+  environment: EnvironmentMode;
+  createdAtMs: number;
+}
+
+export interface SecurityAuditRecord {
+  id: string;
+  actorUid: string;
+  actorRole?: UserRole;
+  action: string;
+  targetPath: string;
+  summary: string;
+  environment?: EnvironmentMode;
+  requestId?: string;
   createdAtMs: number;
 }
 
@@ -104,9 +178,13 @@ export interface UserProfile {
   photoURL?: string;
   preferredRewardCategory: RewardCategory;
   emailNotifications: boolean;
-  role: 'member';
+  role: UserRole;
   availablePoints: number;
   pendingPoints: number;
+  reservedPoints?: number;
+  redeemedPoints?: number;
+  reversedPoints?: number;
+  fractionalRemainderHundredths?: number;
   lifetimeRecoveredCents: number;
   totalSubmissions: number;
   acceptedPolicyVersion?: string;
@@ -123,4 +201,50 @@ export interface PlatformStats {
   totalGrossCents: number;
   approvedRecoveredPoints: number;
   approvedRetainedCents: number;
+  totalPendingPointsLiability?: number;
+  totalAvailablePointsLiability?: number;
+  totalReservedPointsLiability?: number;
+  totalRedeemedPoints?: number;
+  totalReversedPoints?: number;
 }
+
+export interface BackendHealthStatus {
+  status: 'ok' | 'degraded';
+  service: string;
+  version: string;
+  environment: EnvironmentMode;
+  uptimeSeconds: number;
+  timestamp: string;
+  requestId: string;
+  checks: {
+    expressApi: 'ready';
+    firebaseAdminSdk: 'initialized' | 'error';
+    idTokenVerification: 'ready';
+    firestoreAdmin: 'connected' | 'iam_restricted' | 'error';
+    firestoreDatabaseId: string;
+    detail?: string;
+  };
+  flags: {
+    sandboxOnly: boolean;
+    maintenanceMode: boolean;
+    submissionsSuspended: boolean;
+    liveVerificationKillSwitch: boolean;
+    rewardIssuanceKillSwitch: boolean;
+  };
+}
+
+export interface RateLimitWindowSummary {
+  scope: string;
+  identifierKey: string;
+  count: number;
+  limit: number;
+  windowStartMs: number;
+  lastRequestMs: number;
+  blockedCount: number;
+}
+
+export interface AdminRoleClaimInfo {
+  admin: boolean;
+  role: AdminRole | 'member';
+}
+

@@ -1,14 +1,21 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { BackendSessionInfo, verifyBackendSession } from '../lib/apiClient';
 import { auth, googleProvider } from '../lib/firebase';
 import {
   checkAdminAccess,
   ensureUserProfile,
+  subscribeUserLedgerEntries,
   subscribeUserProfile,
   subscribeUserSubmissions,
   subscribeUserTransactions,
 } from '../lib/firestoreService';
-import { PointTransaction, TradeInSubmission, UserProfile } from '../types/pennyvault';
+import {
+  LedgerEntryRecord,
+  PointTransaction,
+  TradeInSubmission,
+  UserProfile,
+} from '../types/pennyvault';
 
 interface AuthContextValue {
   authReady: boolean;
@@ -16,6 +23,8 @@ interface AuthContextValue {
   profile: UserProfile | null;
   submissions: TradeInSubmission[];
   transactions: PointTransaction[];
+  ledgerEntries: LedgerEntryRecord[];
+  backendSession: BackendSessionInfo | null;
   isAdmin: boolean;
   loadingData: boolean;
   authError: string | null;
@@ -32,6 +41,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [submissions, setSubmissions] = useState<TradeInSubmission[]>([]);
   const [transactions, setTransactions] = useState<PointTransaction[]>([]);
+  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntryRecord[]>([]);
+  const [backendSession, setBackendSession] = useState<BackendSessionInfo | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -43,6 +54,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(null);
         setSubmissions([]);
         setTransactions([]);
+        setLedgerEntries([]);
+        setBackendSession(null);
         setIsAdmin(false);
         setLoadingData(false);
         setAuthReady(true);
@@ -51,12 +64,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setLoadingData(true);
       try {
-        const [ensuredProfile, adminFlag] = await Promise.all([
+        const [ensuredProfile, adminFlag, sessionOutcome] = await Promise.all([
           ensureUserProfile(nextUser),
           checkAdminAccess(nextUser),
+          verifyBackendSession().catch(() => null),
         ]);
         setProfile(ensuredProfile);
-        setIsAdmin(adminFlag);
+        setBackendSession(sessionOutcome);
+        setIsAdmin(Boolean(adminFlag || sessionOutcome?.isAdmin));
       } catch (error) {
         setAuthError(
           error instanceof Error ? error.message : 'Unable to load your PennyVault account.'
@@ -82,10 +97,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubTx = subscribeUserTransactions(uid, (items) => {
       setTransactions(items);
     });
+    const unsubLedger = subscribeUserLedgerEntries(uid, (items) => {
+      setLedgerEntries(items);
+    });
     return () => {
       unsubProfile();
       unsubSubs();
       unsubTx();
+      unsubLedger();
     };
   }, [authReady, uid]);
 
@@ -114,6 +133,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profile,
         submissions,
         transactions,
+        ledgerEntries,
+        backendSession,
         isAdmin,
         loadingData,
         authError,

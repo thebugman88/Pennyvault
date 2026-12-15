@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Registered PennyVault user account, preferences, policy consent metadata, and summary ledger balances.",
+      "description": "Registered PennyVault user account, preferences, RBAC role, policy consent metadata, and authoritative Penny Points summary balances.",
       "type": "object",
       "properties": {
         "uid": {
@@ -41,8 +41,16 @@
         },
         "role": {
           "type": "string",
-          "enum": ["member"],
-          "description": "Standard account role; elevated admin privileges are controlled via Firebase Auth custom claims and the admins collection."
+          "enum": [
+            "member",
+            "super_admin",
+            "admin",
+            "financial_operator",
+            "fraud_reviewer",
+            "customer_support",
+            "read_only_auditor"
+          ],
+          "description": "Account role. Elevated roles are controlled strictly via owner Admin SDK provisioning."
         },
         "availablePoints": {
           "type": "integer",
@@ -50,7 +58,23 @@
         },
         "pendingPoints": {
           "type": "integer",
-          "description": "Penny Points awaiting review from synthetic test submissions."
+          "description": "Penny Points awaiting verification from synthetic test submissions."
+        },
+        "reservedPoints": {
+          "type": "integer",
+          "description": "Penny Points reserved for pending reward redemption workflows."
+        },
+        "redeemedPoints": {
+          "type": "integer",
+          "description": "Cumulative redeemed synthetic Penny Points."
+        },
+        "reversedPoints": {
+          "type": "integer",
+          "description": "Cumulative reversed Penny Points from chargebacks or reversals."
+        },
+        "fractionalRemainderHundredths": {
+          "type": "integer",
+          "description": "Fixed-precision carry-forward remainder in 1/100ths of a Penny Point (0..99)."
         },
         "lifetimeRecoveredCents": {
           "type": "integer",
@@ -93,93 +117,121 @@
     },
     "TradeInSubmission": {
       "title": "TradeInSubmission",
-      "description": "Synthetic test gift card individual or bulk submission batch created during the sandbox phase.",
+      "description": "Backend-validated synthetic test gift card individual or bulk submission batch with full 14-state lifecycle tracking.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Submission document identifier."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "userId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Owner Firebase Auth UID."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "userEmail": {
           "type": "string",
           "format": "email",
           "minLength": 3,
-          "maxLength": 160,
-          "description": "Submitter email snapshot for admin review."
+          "maxLength": 160
         },
         "userDisplayName": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80,
-          "description": "Submitter display name snapshot."
+          "maxLength": 80
         },
         "mode": {
           "type": "string",
-          "enum": ["individual", "bulk"],
-          "description": "Trade-in workflow mode."
+          "enum": ["individual", "bulk"]
         },
         "status": {
           "type": "string",
-          "enum": ["pending", "approved", "rejected"],
-          "description": "Review status of the synthetic test submission."
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "lifecycleState": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "submitted",
+            "pending_verification",
+            "balance_verified",
+            "pending_acquisition",
+            "acquired",
+            "pending_liquidation",
+            "liquidated",
+            "reward_issued",
+            "rejected",
+            "cancelled",
+            "disputed",
+            "flagged_for_fraud",
+            "reversed"
+          ]
+        },
+        "environment": {
+          "type": "string",
+          "enum": ["sandbox", "staging", "production"]
         },
         "isSyntheticTest": {
-          "type": "boolean",
-          "description": "Always true during sandbox phase; synthetic submissions cannot become live financial transactions."
+          "type": "boolean"
         },
         "cardCount": {
-          "type": "integer",
-          "description": "Number of eligible synthetic test cards in this submission (1-25)."
+          "type": "integer"
+        },
+        "acquiredCardCount": {
+          "type": "integer"
+        },
+        "acquiredCardIndices": {
+          "type": "array"
         },
         "grossCents": {
-          "type": "integer",
-          "description": "Sum of synthetic card balances in USD cents."
+          "type": "integer"
+        },
+        "acquiredGrossCents": {
+          "type": "integer"
         },
         "recoveryRatePercent": {
-          "type": "integer",
-          "description": "Tier recovery rate applied: 70 (1-4 cards), 75 (5-9 cards), or 80 (10+ cards)."
+          "type": "integer"
         },
         "pennyPoints": {
-          "type": "integer",
-          "description": "Penny Points calculated (100 Penny Points = $1.00)."
+          "type": "integer"
+        },
+        "pendingPointsReserved": {
+          "type": "integer"
+        },
+        "exactPointsHundredths": {
+          "type": "integer"
+        },
+        "fractionalRemainderHundredths": {
+          "type": "integer"
         },
         "platformRetainedCents": {
-          "type": "integer",
-          "description": "Remaining percentage in cents retained by PennyVault before expenses."
+          "type": "integer"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 128
         },
         "cards": {
-          "type": "array",
-          "description": "Bounded list (1-25) of synthetic test card objects with merchant, testLabel, and balanceCents."
+          "type": "array"
         },
         "reviewNote": {
           "type": "string",
-          "maxLength": 300,
-          "description": "Optional administrator note recorded on approval or rejection."
+          "maxLength": 300
         },
         "reviewedBy": {
           "type": "string",
-          "maxLength": 128,
-          "description": "UID of the reviewing administrator."
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of submission."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of latest status update."
+          "format": "date-time"
         }
       },
       "required": [
@@ -189,6 +241,8 @@
         "userDisplayName",
         "mode",
         "status",
+        "lifecycleState",
+        "environment",
         "isSyntheticTest",
         "cardCount",
         "grossCents",
@@ -202,62 +256,78 @@
     },
     "PointTransaction": {
       "title": "PointTransaction",
-      "description": "Immutable Penny Points ledger entry recorded by administrators on submission approval or reversal.",
+      "description": "Immutable Penny Points credit or reversal transaction created strictly by the trusted backend API.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Transaction record identifier."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "userId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Owning user UID."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "submissionId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Related synthetic submission ID."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "type": {
           "type": "string",
-          "enum": ["credit_recovery", "reversal", "adjustment"],
-          "description": "Ledger event classification."
+          "enum": ["credit_recovery", "reversal", "adjustment"]
+        },
+        "ledgerType": {
+          "type": "string",
+          "enum": [
+            "pending_reward",
+            "reward_issuance",
+            "reward_reservation",
+            "reward_redemption",
+            "reward_cancellation",
+            "reward_reversal",
+            "admin_adjustment"
+          ]
         },
         "pointsDelta": {
-          "type": "integer",
-          "description": "Signed integer change in Penny Points."
+          "type": "integer"
+        },
+        "remainderDeltaHundredths": {
+          "type": "integer"
+        },
+        "balanceAfterPoints": {
+          "type": "integer"
         },
         "grossCents": {
-          "type": "integer",
-          "description": "Gross card balance in USD cents associated with the transaction."
+          "type": "integer"
         },
         "isSyntheticTest": {
-          "type": "boolean",
-          "description": "Always true in sandbox mode."
+          "type": "boolean"
+        },
+        "environment": {
+          "type": "string",
+          "enum": ["sandbox", "staging", "production"]
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 128
         },
         "note": {
           "type": "string",
-          "maxLength": 300,
-          "description": "Optional ledger note."
+          "maxLength": 300
         },
         "createdBy": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 128,
-          "description": "Administrator UID recording the entry."
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of transaction."
+          "format": "date-time"
         }
       },
       "required": [
@@ -272,9 +342,9 @@
         "createdAt"
       ]
     },
-    "RewardCatalogItem": {
-      "title": "RewardCatalogItem",
-      "description": "Upcoming digital reward catalog option displayed in preview mode.",
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Append-only Penny Points double-check accounting entry written exclusively via backend atomic transactions.",
       "type": "object",
       "properties": {
         "id": {
@@ -283,34 +353,125 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "brand": {
+        "userId": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "title": {
+        "submissionId": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 120
+          "maxLength": 128
         },
-        "category": {
+        "entryType": {
           "type": "string",
-          "enum": ["retail", "dining", "digital", "charity"]
+          "enum": [
+            "pending_reward",
+            "reward_issuance",
+            "reward_reservation",
+            "reward_redemption",
+            "reward_cancellation",
+            "reward_reversal",
+            "admin_adjustment"
+          ]
         },
-        "pointsCost": {
-          "type": "integer"
-        },
-        "dollarValueCents": {
-          "type": "integer"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["coming_soon", "preview"]
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "pointsDelta": { "type": "integer" },
+        "pendingDelta": { "type": "integer" },
+        "reservedDelta": { "type": "integer" },
+        "redeemedDelta": { "type": "integer" },
+        "reversedDelta": { "type": "integer" },
+        "remainderHundredthsDelta": { "type": "integer" },
+        "availablePointsAfter": { "type": "integer" },
+        "pendingPointsAfter": { "type": "integer" },
+        "reservedPointsAfter": { "type": "integer" },
+        "redeemedPointsAfter": { "type": "integer" },
+        "reversedPointsAfter": { "type": "integer" },
+        "fractionalRemainderHundredthsAfter": { "type": "integer" },
+        "isSyntheticTest": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["sandbox", "staging", "production"] },
+        "idempotencyKey": { "type": "string", "maxLength": 160 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "entryType",
+        "pointsDelta",
+        "pendingDelta",
+        "availablePointsAfter",
+        "pendingPointsAfter",
+        "isSyntheticTest",
+        "environment",
+        "idempotencyKey",
+        "actorUid",
+        "reason",
+        "createdAt"
+      ]
+    },
+    "TransactionStateHistory": {
+      "title": "TransactionStateHistory",
+      "description": "Immutable state machine transition log recording every lifecycle movement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submissionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "previousState": { "type": "string", "maxLength": 40 },
+        "newState": { "type": "string", "maxLength": 40 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "txId": { "type": "string", "maxLength": 128 },
+        "environment": { "type": "string", "enum": ["sandbox", "staging", "production"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "submissionId", "userId", "previousState", "newState", "actorUid", "reason", "environment", "createdAt"]
+    },
+    "RateLimitRecord": {
+      "title": "RateLimitRecord",
+      "description": "Server-controlled rolling-window rate-limit counter per scope and identifier.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scope": { "type": "string", "maxLength": 40 },
+        "identifierKey": { "type": "string", "maxLength": 128 },
+        "count": { "type": "integer" },
+        "limit": { "type": "integer" },
+        "windowStartMs": { "type": "integer" },
+        "lastRequestMs": { "type": "integer" },
+        "blockedCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "scope", "identifierKey", "count", "limit", "windowStartMs", "lastRequestMs", "blockedCount", "updatedAt"]
+    },
+    "IdempotencyRecord": {
+      "title": "IdempotencyRecord",
+      "description": "Server-only deduplication record preventing duplicate transaction or ledger effects.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "operation": { "type": "string", "maxLength": 64 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "userId", "operation", "resourceId", "createdAt"]
+    },
+    "RewardCatalogItem": {
+      "title": "RewardCatalogItem",
+      "description": "Upcoming digital reward catalog option displayed in preview mode.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["retail", "dining", "digital", "charity"] },
+        "pointsCost": { "type": "integer" },
+        "dollarValueCents": { "type": "integer" },
+        "status": { "type": "string", "enum": ["coming_soon", "preview"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "brand", "title", "category", "pointsCost", "dollarValueCents", "status", "updatedAt"]
     },
@@ -319,32 +480,12 @@
       "description": "Supported test merchant compatibility profile and eligibility ceiling.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "merchantName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "category": {
-          "type": "string",
-          "enum": ["retail", "dining", "digital", "charity"]
-        },
-        "maxBalanceCents": {
-          "type": "integer"
-        },
-        "supportPhase": {
-          "type": "string",
-          "enum": ["synthetic_sandbox", "planned_future"]
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "merchantName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["retail", "dining", "digital", "charity"] },
+        "maxBalanceCents": { "type": "integer" },
+        "supportPhase": { "type": "string", "enum": ["synthetic_sandbox", "planned_future"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "merchantName", "category", "maxBalanceCents", "supportPhase", "updatedAt"]
     },
@@ -353,179 +494,76 @@
       "description": "Timestamped user acknowledgement of a versioned PennyVault policy or draft agreement.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "policyKey": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z0-9_\\-]+$"
-        },
-        "policyVersion": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 32
-        },
-        "isDraftPolicy": {
-          "type": "boolean"
-        },
-        "acceptedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "policyKey": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9_\\-]+$" },
+        "policyVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "isDraftPolicy": { "type": "boolean" },
+        "acceptedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "policyKey", "policyVersion", "isDraftPolicy", "acceptedAt"]
     },
     "SupportRequest": {
       "title": "SupportRequest",
-      "description": "User or visitor support inquiry submitted through the Contact and Support page.",
+      "description": "User support inquiry routed through the rate-limited backend API.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "senderName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "senderEmail": {
-          "type": "string",
-          "format": "email",
-          "minLength": 3,
-          "maxLength": 160
-        },
-        "topic": {
-          "type": "string",
-          "enum": ["general", "sandbox_feedback", "security", "privacy_legal", "accessibility"]
-        },
-        "message": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 1000
-        },
-        "status": {
-          "type": "string",
-          "enum": ["open", "reviewed", "closed"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "topic": { "type": "string", "enum": ["general", "sandbox_feedback", "security", "privacy_legal", "accessibility"] },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "senderName", "senderEmail", "topic", "message", "status", "createdAt", "updatedAt"]
     },
     "SecurityAuditRecord": {
       "title": "SecurityAuditRecord",
-      "description": "Administrator-only security review and privileged operation log.",
+      "description": "Append-only security review and privileged operation log.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "actorUid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "action": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "targetPath": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "summary": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 300
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetPath": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "environment": { "type": "string", "enum": ["sandbox", "staging", "production"] },
+        "requestId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorUid", "action", "targetPath", "summary", "createdAt"]
     },
     "AppConfigRecord": {
       "title": "AppConfigRecord",
-      "description": "Configurable recovery parameters, cost limits, and policy version metadata.",
+      "description": "Configurable recovery parameters, rate limits, kill switches, and environment flags.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "maxBalanceCents": {
-          "type": "integer"
-        },
-        "minBalanceCents": {
-          "type": "integer"
-        },
-        "tier1RatePercent": {
-          "type": "integer"
-        },
-        "tier2RatePercent": {
-          "type": "integer"
-        },
-        "tier3RatePercent": {
-          "type": "integer"
-        },
-        "pointsPerDollar": {
-          "type": "integer"
-        },
-        "maxCardsPerSubmission": {
-          "type": "integer"
-        },
-        "dailySubmissionLimit": {
-          "type": "integer"
-        },
-        "submissionCooldownSeconds": {
-          "type": "integer"
-        },
-        "currentPolicyVersion": {
-          "type": "string",
-          "maxLength": 32
-        },
-        "sandboxOnly": {
-          "type": "boolean"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "maxBalanceCents": { "type": "integer" },
+        "minBalanceCents": { "type": "integer" },
+        "tier1RatePercent": { "type": "integer" },
+        "tier2RatePercent": { "type": "integer" },
+        "tier3RatePercent": { "type": "integer" },
+        "pointsPerDollar": { "type": "integer" },
+        "maxCardsPerSubmission": { "type": "integer" },
+        "dailySubmissionLimit": { "type": "integer" },
+        "submissionCooldownSeconds": { "type": "integer" },
+        "bulkHourlyLimit": { "type": "integer" },
+        "supportDailyLimit": { "type": "integer" },
+        "supportCooldownSeconds": { "type": "integer" },
+        "apiRequestsPerMinute": { "type": "integer" },
+        "currentPolicyVersion": { "type": "string", "maxLength": 32 },
+        "sandboxOnly": { "type": "boolean" },
+        "environmentMode": { "type": "string", "enum": ["sandbox", "staging", "production"] },
+        "maintenanceMode": { "type": "boolean" },
+        "submissionsSuspended": { "type": "boolean" },
+        "liveVerificationKillSwitch": { "type": "boolean" },
+        "rewardIssuanceKillSwitch": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "id",
@@ -548,31 +586,21 @@
       "description": "Server-controlled administrator grant document keyed by Firebase Auth UID.",
       "type": "object",
       "properties": {
-        "uid": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "role": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Administrator Firebase Auth UID."
+          "enum": [
+            "super_admin",
+            "admin",
+            "financial_operator",
+            "fraud_reviewer",
+            "customer_support",
+            "read_only_auditor"
+          ]
         },
-        "email": {
-          "type": "string",
-          "format": "email",
-          "minLength": 3,
-          "maxLength": 160,
-          "description": "Administrator email address."
-        },
-        "grantedBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "description": "UID of administrator or system script that created this grant."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when admin access was granted."
-        }
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "grantedBy", "createdAt"]
     }
@@ -580,43 +608,59 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "User profile, notification settings, and ledger balances. Readable only by owner or administrator."
+      "description": "User profile, notification settings, and authoritative ledger summary balances. Balance & role fields cannot be edited by clients."
     },
     "/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/TradeInSubmission" },
-      "description": "Synthetic test individual and bulk gift card submissions. Users create pending records and read their own; admins read and review all."
+      "description": "Backend-validated synthetic test submissions. Clients cannot directly write or mutate status; mutations route through /api/v1."
     },
     "/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/PointTransaction" },
-      "description": "Immutable Penny Points ledger entries created only by administrators during submission review."
+      "description": "Immutable Penny Points credit/reversal entries created strictly by the trusted backend API."
+    },
+    "/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Append-only Penny Points accounting ledger entries created exclusively via backend atomic transactions."
+    },
+    "/transactionStateHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/TransactionStateHistory" },
+      "description": "Immutable audit trail of all 14-state submission lifecycle transitions."
+    },
+    "/rateLimits/{limitKey}": {
+      "schema": { "$ref": "#/entities/RateLimitRecord" },
+      "description": "Server-controlled rate-limit counters. Never writable by clients."
+    },
+    "/idempotencyKeys/{idempotencyKey}": {
+      "schema": { "$ref": "#/entities/IdempotencyRecord" },
+      "description": "Server-only deduplication store preventing double credits or duplicate submissions."
     },
     "/rewardCatalog/{rewardId}": {
       "schema": { "$ref": "#/entities/RewardCatalogItem" },
-      "description": "Upcoming digital reward catalog preview items. Publicly readable; writable only by administrators."
+      "description": "Upcoming digital reward catalog preview items. Publicly readable; server-managed."
     },
     "/merchantCompatibility/{merchantId}": {
       "schema": { "$ref": "#/entities/MerchantCompatibilityRecord" },
-      "description": "Merchant compatibility directory for synthetic sandbox cards. Publicly readable; writable only by administrators."
+      "description": "Synthetic merchant compatibility directory. Publicly readable; server-managed."
     },
     "/policyAcceptances/{acceptanceId}": {
       "schema": { "$ref": "#/entities/PolicyAcceptance" },
-      "description": "User policy acceptance timestamps and version audit records. Readable by owner or administrator."
+      "description": "Immutable user acknowledgements of versioned policy documents."
     },
     "/supportRequests/{requestId}": {
       "schema": { "$ref": "#/entities/SupportRequest" },
-      "description": "Contact and support inquiries. Authenticated users can read their own requests; administrators manage all inquiries."
+      "description": "Support inquiries created via the rate-limited /api/v1/support endpoint."
     },
     "/securityAudits/{auditId}": {
       "schema": { "$ref": "#/entities/SecurityAuditRecord" },
-      "description": "Administrator-only security and moderation audit trail."
+      "description": "Append-only security and privileged operation audit log. Readable by admins only."
     },
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AppConfigRecord" },
-      "description": "Configurable recovery percentages, eligibility limits, and cost-protection thresholds."
+      "description": "Configurable recovery parameters, rate limits, and kill switches."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Restricted administrator grant registry. Never writable by non-admin clients."
+      "description": "Owner-provisioned administrator grant registry. Never writable by clients."
     }
   }
 }

@@ -1,4 +1,4 @@
-import { RewardCategory } from './validationConstants';
+import type { RewardCategory } from './validationConstants.ts';
 
 export interface SyntheticTestCardTemplate {
   id: string;

@@ -1,20 +1,20 @@
 # Production Readiness Assessment
 
-**Current Verdict: NOT READY FOR COMMERCIAL LAUNCH (Phase 2 Foundation Complete)**
+**Current Verdict: PHASE 3 BACKEND & SECURITY FOUNDATION COMPLETE — NOT READY FOR COMMERCIAL LAUNCH**
 
-PennyVault is verified and functional for **pre-launch synthetic sandbox testing, documentation, SEO discovery, and draft policy review**. It is **not** ready for live consumer funds or real gift card ingestion until the blockers below are resolved.
+PennyVault now includes a modular Express `/api/v1` backend gateway, full bulk validation, fixed-precision fractional remainder ledger accounting, a 14-state transaction state machine, RBAC governance, owner CLI admin provisioning, hardened server-locked `firestore.rules`, composite indexes, and Cloud Run containerization (`Dockerfile`). Commercial launch remains gated on the operational, legal, and Phase 4 requirements below.
 
-## Production Launch Blockers
-1. **Dedicated Backend API Runtime (Phase 3)**:
-   - Deploy an IAM-privileged Express / Cloud Run or Cloud Functions backend to run `firebase-admin`, validate every `cards[]` element server-side, and enforce transactional rate limits.
-2. **Owner Assignment of Admin Custom Claims & App Check**:
-   - Assign `{ admin: true }` custom claims via trusted CLI/Cloud Shell.
-   - Register and enforce Firebase App Check (`VITE_FIREBASE_APPCHECK_SITE_KEY`) in Firebase Console.
-3. **Legal Counsel Sign-Off**:
-   - Have qualified legal counsel review, customize, and finalize all 14 draft policy documents (removing all `DRAFT` notices) and assess money-transmitter / stored-value / gift-card escheatment compliance.
-4. **Authorized Merchant & Fulfillment Integrations**:
-   - Execute written merchant/aggregator agreements and integrate server-side balance verification and digital reward issuance APIs.
-5. **Cloud Cost & Quota Monitoring**:
-   - Configure Google Cloud Billing alerts (e.g., 50%, 90%, 100% monthly threshold emails) and Firestore daily read/write/delete quota caps in GCP Console.
-6. **Production Domain & Hosting Rewrites**:
-   - Set `VITE_SITE_URL` to the final HTTPS domain, rebuild `sitemap.xml` / `robots.txt`, configure SPA rewrites, and add the domain to Firebase Auth Authorized Domains.
+## Production Readiness Checklist
+- [x] Express + TypeScript `/api/v1` API gateway (`server.ts`, `/server/*`) running natively on Node 22
+- [x] Full per-card bulk validation, PAN-like input rejection, and duplicate ID protection
+- [x] Fixed-precision fractional remainder carry-forward math (`1/100` pt precision)
+- [x] 14-state lifecycle machine, partial acquisition tier recalculation, and append-only `/ledgerEntries`
+- [x] Rolling-window server rate limiting & operation idempotency keys
+- [x] Server-authoritative `firestore.rules` locking direct client writes (deployed via Firebase RPC)
+- [x] `/firestore.indexes.json` & `/scripts/provision-admin.ts` CLI
+- [ ] **Deploy Cloud Run container with GCP IAM** (`roles/datastore.user`, `roles/firebaseauth.admin`) so `firestoreAdmin === "connected"`
+- [ ] **Execute `scripts/provision-admin.ts --grant`** from an owner-authenticated session for initial `super_admin` access
+- [ ] **Run `npm run test:emulator`** in a Java-enabled CI/local environment and deploy `/firestore.indexes.json`
+- [ ] **Legal Counsel Sign-Off** on all 14 `DRAFT` policy pages and money-transmitter / stored-value compliance
+- [ ] **Authorized Merchant Agreements & Phase 4 Integrations** (live balance checks, clearing, and reward fulfillment)
+- [ ] **GCP Billing Budgets, App Check Enforcement, and Custom Domain (`VITE_SITE_URL`)**

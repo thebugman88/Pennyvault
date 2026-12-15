@@ -1,30 +1,46 @@
-# API & Service Interface Specification
+# API & Service Specification (`/api/v1`)
 
-## 1. Current Architecture (Phase 2)
-PennyVault currently runs as a Vite + React SPA communicating directly with Firebase Authentication and Cloud Firestore through the client data layer in `src/lib/firestoreService.ts`, guarded server-side by `firestore.rules`. No custom Express/Cloud Run API routes are exposed yet in Phase 2.
+All backend HTTP endpoints live under `/api/v1`. Every response includes a correlation `requestId` (`X-Request-Id` header). Structured error payloads follow:
+```json
+{
+  "error": {
+    "code": "RATE_LIMIT_EXCEEDED | VALIDATION_ERROR | IAM_RESTRICTED | ...",
+    "message": "Human-readable description",
+    "requestId": "uuid",
+    "retryAfterSeconds": 15
+  }
+}
+```
 
-## 2. Client Data Service Functions (`src/lib/firestoreService.ts`)
+## 1. Public Endpoints
+| Method & Path | Purpose |
+|---|---|
+| `GET /api/v1/health` | Returns service status (`ok` / `degraded`), environment mode, uptime, and Firebase Admin Auth + Firestore IAM connectivity checks. Optional `?strict=true` returns `503` when degraded. |
+| `GET /api/v1/config` | Returns runtime configuration and kill switches (`sandboxOnly`, `maintenanceMode`, `submissionsSuspended`, `liveVerificationKillSwitch`, `rewardIssuanceKillSwitch`, limits). |
+| `GET /api/v1/merchants` | Returns synthetic merchant catalog, presets, and Phase 4 connector readiness metadata. |
 
-| Function | Access Level | Description |
+## 2. Authenticated Member Endpoints (`Bearer <Firebase ID Token>`, `email_verified: true`)
+| Method & Path | Rate Limit Scope | Purpose |
 |---|---|---|
-| `getPublicAppConfig()` | Public (cached 5m TTL) | Reads `/appConfig/public` or falls back to `DEFAULT_APP_CONFIG`. |
-| `ensureUserProfile(user)` | Verified Owner | Creates initial `/users/{uid}` profile with zero balances and `role: 'member'`. |
-| `checkAdminAccess(user)` | Verified User | Inspects `user.getIdTokenResult().claims.admin === true` or `/admins/{uid}` existence. |
-| `subscribeUserProfile(uid, cb)` | Verified Owner | Real-time listener on `/users/{uid}`. |
-| `subscribeUserSubmissions(uid, cb)` | Verified Owner | Real-time listener on `/submissions` scoped by `userId == uid`, bounded by `dashboardPageSize` (20). |
-| `subscribeUserTransactions(uid, cb)` | Verified Owner | Real-time listener on `/transactions` scoped by `userId == uid` (limit 25). |
-| `createSyntheticSubmission(params)` | Verified Owner | Validates throttle (`15s` cooldown, `10/24h` cap), `$0.01–$2.00` bounds, integer math, and writes `pending` submission. |
-| `cancelPendingSubmission(id)` | Verified Owner | Deletes user's own `pending` submission. |
-| `updateUserPreferences(uid, updates)` | Verified Owner | Updates `displayName`, `preferredRewardCategory`, and `emailNotifications`. |
-| `recordPolicyAcceptance(params)` | Verified Owner | Batch-writes `/policyAcceptances/{id}` and updates `acceptedPolicyVersion` on `/users/{uid}`. |
-| `fetchUserPolicyAcceptances(uid)` | Verified Owner | Lists user's recorded draft policy acknowledgements (limit 30). |
-| `submitSupportRequest(params)` | Verified User | Writes support ticket to `/supportRequests/{id}`. |
-| `adminFetchPlatformData(params)` | Admin Only | Fetches bounded user list and cursor-paginated submissions (`orderBy('createdAt', 'desc')`, `startAfter`). |
-| `adminReviewSubmission(params)` | Admin Only | Atomically updates submission status, recalculates user point totals, inserts `/transactions` credit (on approval), and logs `/securityAudits`. |
+| `POST /api/v1/auth/session` | `auth_session` | Verifies ID token, resolves RBAC role/permissions, and ensures user profile initialization. |
+| `GET /api/v1/submissions` | `api_general` | Lists up to 25 submissions owned by caller. |
+| `POST /api/v1/submissions` | `submission_create`, `bulk_submission` | Validates top-level fields + every element of `cards[]` (`1..25`), rejects duplicates & PAN-like strings, enforces idempotency (`X-Idempotency-Key`), creates `pending_verification` submission + `pending_reward` ledger entry. |
+| `POST /api/v1/submissions/:id/cancel` | `api_general` | Transitions owner's non-acquired submission to `cancelled` and releases `pendingPoints`. |
+| `GET /api/v1/submissions/:id/history` | `api_general` | Returns chronological 14-state lifecycle history for a submission (owner or admin). |
+| `GET /api/v1/ledger/me` | `api_general` | Returns caller's append-only `/ledgerEntries` plus reconciled balance verification (`summaryMatchesLedger`). |
+| `POST /api/v1/support` | `support_request` | Server-rate-limited creation of `/supportRequests` tickets (blocks PAN-like strings). |
 
-## 3. Planned Server API Endpoints (Phase 3+)
-When an IAM-enabled Express / Cloud Run or Cloud Functions backend is added:
-- `POST /api/submissions` — Server-side validation of all `cards[]` array elements and server-enforced rate limits.
-- `POST /api/admin/claims` — Privileged endpoint using `firebase-admin` to manage admin roles.
-- `POST /api/integrations/verify-balance` — Authorized merchant balance check gateway (never exposed directly to client).
-- `POST /api/rewards/redeem` — Transactional Penny Points debit and fulfillment trigger.
+## 3. Administrator RBAC Endpoints (`/api/v1/admin/*`)
+Protected by `requireAuthenticatedUser`, `requireVerifiedEmail`, `enforceEdgeRateLimit('admin_operation')`, and granular RBAC permissions:
+| Method & Path | Required Permission | Purpose |
+|---|---|---|
+| `GET /api/v1/admin/overview` | `health:read` | Returns health, config, integrations, users, submissions, ledger entries, audits, rate limits, and liability totals. |
+| `POST /api/v1/admin/submissions/:id/transition` | `submissions:transition` / `submissions:fraud_flag` / `disputes:resolve` | Advances submission across the 14-state machine; supports `acquiredCardIndices` partial acquisition recalculation and atomic ledger updates. |
+| `POST /api/v1/admin/ledger/adjust` | `ledger:reverse` | Posts audited, idempotent `admin_adjustment` ledger entries enforcing non-negative user balances. |
+| `PATCH /api/v1/admin/config` | `config:update` (`super_admin`) | Updates runtime caps, environment flags, and kill switches in `appConfig/public`. |
+| `GET /api/v1/admin/audits` | `audits:read` | Lists recent `securityAudits`. |
+| `GET /api/v1/admin/rate-limits` | `rate_limits:read` | Lists persisted `rateLimits` window records. |
+| `GET /api/v1/admin/integrations` | `integrations:read` | Returns integration readiness and active kill-switch flags. |
+
+## 4. Client Firestore Read Layer (`src/lib/firestoreService.ts`)
+Client code retains real-time read listeners (`subscribeUserProfile`, `subscribeUserSubmissions`, `subscribeUserTransactions`, `subscribeUserLedgerEntries`) and non-financial profile/consent updates (`ensureUserProfile`, `updateUserPreferences`, `recordPolicyAcceptance`).

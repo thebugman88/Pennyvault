@@ -1,28 +1,39 @@
-# Deployment & Environment Guide
+# Deployment & Cloud Run Guide
 
-## 1. Environment Configuration
-Review `.env.example` for supported variables (never commit real secrets):
-- `VITE_SITE_URL` — Public HTTPS origin (e.g. `https://pennyvault.example`) used for `<link rel="canonical">`, `og:url`, `robots.txt` `Sitemap:` line, and `sitemap.xml` absolute URLs.
-- `APP_URL` — Fallback runtime origin injected by hosting environments.
-- `VITE_FIREBASE_APPCHECK_SITE_KEY` — Optional Google reCAPTCHA v3 site key to enable Firebase App Check on client Firestore/Auth requests.
+## 1. Environment Variables
+Review [`.env.example`](./.env.example). Never commit secrets or service account JSON files.
+- `PORT` (`3000`)
+- `PENNYVAULT_ENV` (`sandbox` default for Phase 3; `staging` / `production` when authorized)
+- `CORS_ALLOWED_ORIGINS` (comma-separated allowed HTTPS origins)
+- `TRUST_PROXY` (`true` on Cloud Run)
+- `API_REQUEST_TIMEOUT_MS` (`15000`)
+- `VITE_SITE_URL` & `VITE_FIREBASE_APPCHECK_SITE_KEY`
 
-## 2. Build & SEO Asset Generation
-Running `npm run build`:
-1. Bundles the React SPA into `dist/`.
-2. Runs the `pennyvault-seo-files` Vite plugin to emit `dist/robots.txt` and `dist/sitemap.xml` using `VITE_SITE_URL` or `APP_URL` if configured.
-3. Copies `src/assets/` into `dist/src/assets/` via `copy-unbundled-src-assets`.
-
-## 3. Deploying Firestore Security Rules
-Validate and deploy `firestore.rules` before publishing application updates:
+## 2. Deploy Firestore Rules & Composite Indexes
 ```bash
-npx eslint firestore.rules
-npx tsx --test firestore.rules.test.ts
-firebase deploy --only firestore:rules
+npm run lint:rules
+npm test
+firebase deploy --only firestore:rules,firestore:indexes
 ```
 
-## 4. Post-Deploy Owner Steps
-1. **Assign Admin Custom Claims**: Run the Firebase Admin SDK script documented in [`SECURITY.md`](./SECURITY.md) from a trusted owner-authenticated environment.
-2. **Verify Google OAuth Authorized Domains**: Add your production hostname in *Firebase Console → Authentication → Settings → Authorized Domains*.
-3. **Configure App Check**: Register the web app with reCAPTCHA v3 in *Firebase Console → App Check*, set `VITE_FIREBASE_APPCHECK_SITE_KEY`, rebuild, and optionally enforce App Check after testing.
-4. **Set Budget Alerts**: Configure Google Cloud Billing budgets & Firestore daily quota alerts in Cloud Console (see [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md)).
-5. **Configure SPA Fallback Routing**: Ensure your static host or CDN rewrites unknown paths (such as `/about`, `/faq`, `/legal/terms-of-service`) to `/index.html` while preserving `/robots.txt`, `/sitemap.xml`, `/favicon.svg`, and `/manifest.webmanifest`.
+## 3. Deploy Full-Stack Express + SPA to Google Cloud Run
+PennyVault includes a multi-stage [`Dockerfile`](./Dockerfile) and [`.dockerignore`](./.dockerignore) running `node server.ts` on Node 22:
+```bash
+gcloud run deploy pennyvault \
+  --source . \
+  --project project-90e9551b-d29a-4e8d-b86 \
+  --region us-central1 \
+  --port 3000 \
+  --min-instances 0 \
+  --allow-unauthenticated \
+  --set-env-vars "NODE_ENV=production,PENNYVAULT_ENV=sandbox,TRUST_PROXY=true"
+```
+Ensure the Cloud Run runtime service account holds:
+- `roles/datastore.user` (Cloud Firestore access)
+- `roles/firebaseauth.admin` (Custom claim inspection / auth session support)
+
+## 4. Post-Deploy Checklist
+1. Grant initial `super_admin` access via `/scripts/provision-admin.ts` (see [`ADMIN_SETUP.md`](./ADMIN_SETUP.md)).
+2. Add the Cloud Run / custom HTTPS domain to *Firebase Console -> Authentication -> Settings -> Authorized Domains*.
+3. Register & enforce Firebase App Check (`VITE_FIREBASE_APPCHECK_SITE_KEY`) and configure GCP billing/quota alerts.
+4. Probe `GET https://<service-url>/api/v1/health?strict=true` and confirm `"status": "ok"` and `"firestoreAdmin": "connected"`.

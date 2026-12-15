@@ -125,7 +125,7 @@ export const LEGAL_POLICIES: LegalPolicyDocument[] = [
       'Explains Penny Points valuation (100 points = $1.00) and future digital reward fulfillment conditions.',
     sections: [
       { heading: '1. Point Value & Accounting', body: 'Each Penny Point represents $0.01 in planned catalog value (100 Penny Points = $1.00).' },
-      { heading: '2. Future Fulfillment Activation', body: 'Live reward redemption is disabled in Phase 2. Catalog items shown in the Rewards section are previews only.' },
+      { heading: '2. Future Fulfillment Activation', body: 'Live reward redemption is disabled during the pre-launch synthetic sandbox phase. Catalog items shown in the Rewards section are previews only.' },
     ],
   },
   {
