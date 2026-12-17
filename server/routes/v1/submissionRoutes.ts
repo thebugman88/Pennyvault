@@ -1,3 +1,4 @@
+import { Timestamp } from 'firebase-admin/firestore';
 import { Router } from 'express';
 import { VALIDATION_LIMITS } from '../../../src/lib/validationConstants.ts';
 import {
@@ -26,20 +27,48 @@ submissionRouter.use(requireAuthenticatedUser, requireVerifiedEmail);
 submissionRouter.get('/', async (req, res, next) => {
   try {
     const authReq = req as AuthenticatedRequest;
+    const rawLimit = Number.parseInt(String(req.query.limit ?? '25'), 10);
+    const pageLimit = Number.isFinite(rawLimit)
+      ? Math.min(Math.max(rawLimit, 1), 50)
+      : 25;
+
+    const rawCursor = req.query.cursor;
+    let cursorMs: number | null = null;
+    if (rawCursor !== undefined && String(rawCursor).trim() !== '') {
+      const parsed = Number.parseInt(String(rawCursor), 10);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new RequestValidationError('cursor must be a valid epoch millisecond timestamp.');
+      }
+      cursorMs = parsed;
+    }
+
     const db = getFirebaseAdminFirestore();
-    const snap = await db
+    let q = db
       .collection('submissions')
       .where('userId', '==', authReq.caller.uid)
-      .limit(25)
-      .get();
+      .orderBy('createdAt', 'desc');
 
-    const submissions = snap.docs
-      .map((doc) => mapFirestoreSubmission(doc.data() as Record<string, unknown>, doc.id))
-      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    if (cursorMs !== null) {
+      q = q.startAfter(Timestamp.fromMillis(cursorMs));
+    }
+
+    const snap = await q.limit(pageLimit + 1).get();
+    const hasMore = snap.docs.length > pageLimit;
+    const sliced = snap.docs.slice(0, pageLimit);
+
+    const submissions = sliced.map((doc) =>
+      mapFirestoreSubmission(doc.data() as Record<string, unknown>, doc.id)
+    );
+    const nextCursor =
+      hasMore && submissions.length > 0
+        ? String(submissions[submissions.length - 1].createdAtMs)
+        : null;
 
     res.json({
       requestId: authReq.requestId,
       submissions,
+      hasMore,
+      nextCursor,
     });
   } catch (error) {
     next(error);
@@ -64,26 +93,8 @@ submissionRouter.post('/', async (req, res, next) => {
           }
         : req.body;
 
-    // Inspect recent user submissions to guard against duplicate synthetic card labels across batches
-    const recentSnap = await db
-      .collection('submissions')
-      .where('userId', '==', authReq.caller.uid)
-      .limit(25)
-      .get();
-
-    const existingLabels = new Set<string>();
-    for (const docSnap of recentSnap.docs) {
-      const data = docSnap.data() as Record<string, unknown>;
-      if (data.status === 'rejected' || data.lifecycleState === 'cancelled') continue;
-      const cards = Array.isArray(data.cards) ? data.cards : [];
-      for (const c of cards) {
-        const label = (c as Record<string, unknown>)?.testLabel;
-        if (typeof label === 'string') {
-          existingLabels.add(label.trim().toUpperCase());
-        }
-      }
-    }
-
+    // Duplicate detection & locking execute atomically inside the Firestore transaction
+    // via /duplicateRegistry/{dup_env_hash} in vaultEngine.createAuthoritativeSubmission.
     const result = await createAuthoritativeSubmission({
       runner,
       config,
@@ -91,7 +102,6 @@ submissionRouter.post('/', async (req, res, next) => {
       caller: authReq.caller,
       rawBody,
       requestId: authReq.requestId,
-      existingSyntheticIds: existingLabels,
     });
 
     res.setHeader('X-RateLimit-Remaining', String(result.rateLimitRemaining));
@@ -177,12 +187,11 @@ submissionRouter.get('/:id/history', async (req, res, next) => {
     const historySnap = await db
       .collection('transactionStateHistory')
       .where('submissionId', '==', submissionId)
+      .orderBy('createdAt', 'asc')
       .limit(50)
       .get();
 
-    const history = historySnap.docs
-      .map((d) => d.data())
-      .sort((a, b) => Number(a.createdAtMs ?? 0) - Number(b.createdAtMs ?? 0));
+    const history = historySnap.docs.map((d) => d.data());
 
     res.json({
       requestId: authReq.requestId,

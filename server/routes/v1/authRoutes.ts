@@ -1,13 +1,13 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { Router } from 'express';
-import { ROLE_PERMISSIONS } from '../../config/rbac.ts';
 import {
   getFirebaseAdminFirestore,
   isIamPermissionDeniedError,
 } from '../../config/firebaseAdmin.ts';
+import { ROLE_PERMISSIONS } from '../../config/rbac.ts';
 import {
   type AuthenticatedRequest,
-  requireAuthenticatedUser,
+  requireSensitiveAuthenticatedUser,
 } from '../../middleware/auth.ts';
 import { enforceEdgeRateLimit } from '../../middleware/rateLimit.ts';
 
@@ -16,7 +16,7 @@ export const authRouter = Router();
 authRouter.post(
   '/session',
   enforceEdgeRateLimit('auth_session'),
-  requireAuthenticatedUser,
+  requireSensitiveAuthenticatedUser,
   async (req, res, next) => {
     try {
       const authReq = req as AuthenticatedRequest;
@@ -67,6 +67,7 @@ authRouter.post(
         emailVerified: caller.emailVerified,
         role: caller.role,
         isAdmin: caller.isAdmin,
+        revocationChecked: caller.revocationChecked,
         permissions: ROLE_PERMISSIONS[caller.role],
         profileSynced,
         iamStatus,

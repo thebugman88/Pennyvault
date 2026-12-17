@@ -35,14 +35,21 @@ function simulateUserProfileCreate(
   return true;
 }
 
-test('Phase 3 firestore.rules blocks direct client writes to balances, submissions, ledger, rateLimits, and admin privileges', () => {
+test('Phase 3.5 firestore.rules removes /admins privilege fallback and locks backend collections including duplicateRegistry', () => {
   assert.match(rulesText, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/);
   assert.match(rulesText, /request\.auth\.token\.email_verified == true/);
   assert.match(rulesText, /request\.auth\.token\.admin == true/);
+  assert.match(rulesText, /function isAdminClaim\(\)/);
+  assert.match(rulesText, /function isNotRestrictedInAdminsRegistry\(\)/);
+  assert.match(rulesText, /function isAdmin\(\)\s*\{\s*return isAdminClaim\(\) && isNotRestrictedInAdminsRegistry\(\);\s*\}/);
+  assert.doesNotMatch(
+    rulesText,
+    /\|\|\s*exists\(\/databases\/\$\(database\)\/documents\/admins\//
+  );
   assert.doesNotMatch(rulesText, /gmail\.com|@/);
   assert.doesNotMatch(rulesText, /allow list:\s*if isSignedIn\(\);/);
 
-  // Verify backend-only write locks for all sensitive Phase 3 collections
+  // Verify backend-only write locks for all sensitive Phase 3.5 collections
   const serverOnlyCollections = [
     'submissions',
     'transactions',
@@ -64,6 +71,10 @@ test('Phase 3 firestore.rules blocks direct client writes to balances, submissio
   assert.match(
     rulesText,
     /match \/idempotencyKeys\/\{idempotencyKey\}\s*\{\s*allow read, write: if false;\s*\}/
+  );
+  assert.match(
+    rulesText,
+    /match \/duplicateRegistry\/\{registryId\}\s*\{\s*allow read, write: if false;\s*\}/
   );
 });
 

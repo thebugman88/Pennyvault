@@ -50,7 +50,7 @@
             "customer_support",
             "read_only_auditor"
           ],
-          "description": "Account role. Elevated roles are controlled strictly via owner Admin SDK provisioning."
+          "description": "Mirrored account role metadata. Authoritative admin privilege comes strictly from Firebase Auth custom claims."
         },
         "availablePoints": {
           "type": "integer",
@@ -254,33 +254,44 @@
         "updatedAt"
       ]
     },
+    "DuplicateRegistryRecord": {
+      "title": "DuplicateRegistryRecord",
+      "description": "Server-controlled atomic lock record preventing concurrent or repeated submission of identical synthetic card identifiers across active/issued states.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "environment": { "type": "string", "enum": ["sandbox", "staging", "production"] },
+        "cardFingerprint": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "testLabelNormalized": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "merchant": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "submissionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "issued", "released"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "environment",
+        "cardFingerprint",
+        "testLabelNormalized",
+        "merchant",
+        "submissionId",
+        "userId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "PointTransaction": {
       "title": "PointTransaction",
       "description": "Immutable Penny Points credit or reversal transaction created strictly by the trusted backend API.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "submissionId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "type": {
-          "type": "string",
-          "enum": ["credit_recovery", "reversal", "adjustment"]
-        },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submissionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["credit_recovery", "reversal", "adjustment"] },
         "ledgerType": {
           "type": "string",
           "enum": [
@@ -293,42 +304,16 @@
             "admin_adjustment"
           ]
         },
-        "pointsDelta": {
-          "type": "integer"
-        },
-        "remainderDeltaHundredths": {
-          "type": "integer"
-        },
-        "balanceAfterPoints": {
-          "type": "integer"
-        },
-        "grossCents": {
-          "type": "integer"
-        },
-        "isSyntheticTest": {
-          "type": "boolean"
-        },
-        "environment": {
-          "type": "string",
-          "enum": ["sandbox", "staging", "production"]
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "pointsDelta": { "type": "integer" },
+        "remainderDeltaHundredths": { "type": "integer" },
+        "balanceAfterPoints": { "type": "integer" },
+        "grossCents": { "type": "integer" },
+        "isSyntheticTest": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["sandbox", "staging", "production"] },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "id",
@@ -347,22 +332,9 @@
       "description": "Append-only Penny Points double-check accounting entry written exclusively via backend atomic transactions.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "submissionId": {
-          "type": "string",
-          "maxLength": 128
-        },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submissionId": { "type": "string", "maxLength": 128 },
         "entryType": {
           "type": "string",
           "enum": [
@@ -448,13 +420,15 @@
     },
     "IdempotencyRecord": {
       "title": "IdempotencyRecord",
-      "description": "Server-only deduplication record preventing duplicate transaction or ledger effects.",
+      "description": "Server-only deduplication record with canonical payload hash preventing conflicting replay.",
       "type": "object",
       "properties": {
         "key": { "type": "string", "minLength": 1, "maxLength": 160 },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "operation": { "type": "string", "maxLength": 64 },
         "resourceId": { "type": "string", "maxLength": 128 },
+        "payloadHash": { "type": "string", "maxLength": 128 },
+        "environment": { "type": "string", "enum": ["sandbox", "staging", "production"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["key", "userId", "operation", "resourceId", "createdAt"]
@@ -539,7 +513,7 @@
     },
     "AppConfigRecord": {
       "title": "AppConfigRecord",
-      "description": "Configurable recovery parameters, rate limits, kill switches, and environment flags.",
+      "description": "Configurable recovery parameters, rate limits, and sandbox-locked kill switches.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -583,7 +557,7 @@
     },
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Server-controlled administrator grant document keyed by Firebase Auth UID.",
+      "description": "Server-controlled administrator metadata and restriction record keyed by Firebase Auth UID. Does NOT independently grant privileges.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -591,6 +565,7 @@
         "role": {
           "type": "string",
           "enum": [
+            "member",
             "super_admin",
             "admin",
             "financial_operator",
@@ -599,10 +574,16 @@
             "read_only_auditor"
           ]
         },
+        "active": { "type": "boolean" },
+        "disabled": { "type": "boolean" },
+        "revoked": { "type": "boolean" },
+        "revokedBy": { "type": "string", "maxLength": 128 },
+        "revokedAt": { "type": "string", "format": "date-time" },
         "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "grantedBy", "createdAt"]
+      "required": ["uid", "email", "createdAt"]
     }
   },
   "firestore": {
@@ -613,6 +594,10 @@
     "/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/TradeInSubmission" },
       "description": "Backend-validated synthetic test submissions. Clients cannot directly write or mutate status; mutations route through /api/v1."
+    },
+    "/duplicateRegistry/{registryId}": {
+      "schema": { "$ref": "#/entities/DuplicateRegistryRecord" },
+      "description": "Server-only transactional duplicate card identifier lock registry. Never readable or writable by clients."
     },
     "/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/PointTransaction" },
@@ -660,7 +645,7 @@
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Owner-provisioned administrator grant registry. Never writable by clients."
+      "description": "Owner-provisioned administrator metadata and revocation tombstones. Never grants privileges without custom claims and never writable by clients."
     }
   }
 }

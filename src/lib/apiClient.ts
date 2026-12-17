@@ -1,7 +1,9 @@
 import { PennyVaultRuntimeConfig } from './appConfig';
+import { getAppCheckTokenValue } from './appCheck';
 import { auth } from './firebase';
 import { RewardCategory, SupportTopic, TransactionLifecycleState, UserRole } from './validationConstants';
 import {
+  BackendDiagnosticsReport,
   BackendHealthStatus,
   LedgerEntryRecord,
   RateLimitWindowSummary,
@@ -35,15 +37,24 @@ export class ApiClientError extends Error {
   }
 }
 
-async function getBearerHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+async function getRequestHeaders(
+  authenticated: boolean,
+  extra?: Record<string, string>
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...extra,
   };
-  const currentUser = auth.currentUser;
-  if (currentUser) {
-    const token = await currentUser.getIdToken();
-    headers.Authorization = `Bearer ${token}`;
+  if (authenticated) {
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const token = await currentUser.getIdToken();
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  const appCheckToken = await getAppCheckTokenValue();
+  if (appCheckToken) {
+    headers['X-Firebase-AppCheck'] = appCheckToken;
   }
   return headers;
 }
@@ -63,9 +74,7 @@ async function apiRequest<T>(
     extraHeaders['X-Idempotency-Key'] = idempotencyKey;
   }
 
-  const headers = authenticated
-    ? await getBearerHeaders(extraHeaders)
-    : { 'Content-Type': 'application/json', ...extraHeaders };
+  const headers = await getRequestHeaders(authenticated, extraHeaders);
 
   const response = await fetch(path, {
     method,
@@ -160,6 +169,7 @@ export interface BackendSessionInfo {
   emailVerified: boolean;
   role: UserRole;
   isAdmin: boolean;
+  revocationChecked?: boolean;
   permissions: string[];
   profileSynced: boolean;
   iamStatus: 'connected' | 'iam_restricted';
@@ -234,6 +244,9 @@ export async function fetchSubmissionHistoryApi(submissionId: string): Promise<{
 export async function fetchMyLedgerApi(): Promise<{
   requestId: string;
   entries: LedgerEntryRecord[];
+  hasMore?: boolean;
+  nextCursor?: string | null;
+  totalEntryCount?: number;
   reconciled: {
     availablePoints: number;
     pendingPoints: number;
@@ -264,7 +277,10 @@ export async function submitSupportTicketApi(params: {
 
 export interface AdminOverviewResponse {
   requestId: string;
+  role: UserRole;
+  permissions: string[];
   health: BackendHealthStatus;
+  diagnostics: BackendDiagnosticsReport;
   config: PennyVaultRuntimeConfig;
   integrations: IntegrationReadinessSnapshotResponse;
   users: UserProfile[];
@@ -283,6 +299,13 @@ export interface AdminOverviewResponse {
 
 export async function adminFetchOverviewApi(): Promise<AdminOverviewResponse> {
   return apiRequest<AdminOverviewResponse>('/api/v1/admin/overview', {
+    method: 'GET',
+    authenticated: true,
+  });
+}
+
+export async function adminFetchDiagnosticsApi(): Promise<BackendDiagnosticsReport> {
+  return apiRequest<BackendDiagnosticsReport>('/api/v1/admin/diagnostics', {
     method: 'GET',
     authenticated: true,
   });
@@ -339,11 +362,8 @@ export async function adminUpdateConfigApi(
   patch: Partial<
     Pick<
       PennyVaultRuntimeConfig,
-      | 'sandboxOnly'
       | 'maintenanceMode'
       | 'submissionsSuspended'
-      | 'liveVerificationKillSwitch'
-      | 'rewardIssuanceKillSwitch'
       | 'dailySubmissionLimit'
       | 'bulkHourlyLimit'
       | 'submissionCooldownSeconds'

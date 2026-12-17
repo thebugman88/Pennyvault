@@ -19,6 +19,7 @@ const REDACTED_KEYS = new Set([
   'pin',
   'cvv',
   'cardnumber',
+  'x-firebase-appcheck',
 ]);
 
 export function sanitizeForLog(input: unknown, depth = 0): unknown {
@@ -113,7 +114,13 @@ export function createRestrictiveCors(env: ServerEnvironment) {
       callback(new Error(`CORS origin "${origin}" is not permitted.`));
     },
     methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Idempotency-Key'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Request-Id',
+      'X-Idempotency-Key',
+      'X-Firebase-AppCheck',
+    ],
     exposedHeaders: ['X-Request-Id', 'Retry-After', 'X-RateLimit-Remaining', 'X-RateLimit-Limit'],
     maxAge: 600,
   });

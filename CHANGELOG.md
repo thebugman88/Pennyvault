@@ -1,5 +1,21 @@
 # Changelog
 
+## Phase 3.5 — Security Remediation, Backend Verification & Deployment Readiness
+### Added
+- **Atomic Duplicate Prevention (`/duplicateRegistry`)**: Added `/server/services/duplicateRegistryService.ts` and transaction-atomic read-before-write locks preventing concurrent or cross-user duplicate synthetic card submissions (`409 DUPLICATE_SYNTHETIC_CARD`), automatically releasing locks on rejection, cancellation, reversal, or partial card non-acquisition.
+- **Admin Diagnostics & App Check Middleware**: Added `/server/middleware/appCheck.ts` (`off|monitor|enforce` modes), sanitized public `/api/v1/health`, privileged `GET /api/v1/admin/diagnostics` with live Firestore/Index/Auth probes and remediation hints, and `AdminDashboard` diagnostics panel + RBAC action gating.
+- **Phase 3.5 Build, Migration & CI Tooling**: Added `tsconfig.server.json` (`dist-server/server.js`), `/scripts/migrate-phase35.ts` (dry-run by default), `/.github/workflows/ci.yml`, `SECURITY_AUDIT.md`, `DEPLOYMENT_CHECKLIST.md`, and `CI_CD.md`.
+
+### Changed
+- **Claims-Only Administrator Authority**: Removed `/admins/{uid}` fallback privilege escalation in `server/middleware/auth.ts`, `firestore.rules`, and `src/contexts/AuthContext.tsx`. Custom claims validated against the 6-role allowlist are now the sole authority; `/admins/{uid}` only enforces `revoked`/`disabled`/`active`/`role` restrictions alongside token revocation checks.
+- **Idempotency, Queries & Kill Switches**: Added canonical `payloadHash` conflict detection (`409 IDEMPOTENCY_KEY_CONFLICT`), ordered `submissions`/`ledgerEntries` cursor pagination matching `firestore.indexes.json`, proxy-aware rate-limit identifiers (`TRUST_PROXY`), server-locked Phase 3.5 kill switches, and non-root compiled Docker runtime (`CMD ["node", "dist-server/server.js"]`).
+- **Firestore Rules Deployed**: Updated and linted `firestore.rules` (`npm run lint:rules` = 0 errors) and deployed via `fax.DeployRules`.
+
+### Verified
+- Executed `npm run lint`, `npm run lint:rules`, `npm run build:server`, and `npm test` (`26/26` tests passing across `pennyMath`, `appConfig`, `submissionValidator`, `auth`, `vaultEngine`, and `firestore.rules`).
+
+---
+
 ## Phase 3 — Trusted Backend, Database Architecture & Security Enforcement
 ### Added
 - **Express + TypeScript Backend Gateway (`server.ts`, `/server/*`)**:

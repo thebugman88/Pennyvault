@@ -64,14 +64,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setLoadingData(true);
       try {
-        const [ensuredProfile, adminFlag, sessionOutcome] = await Promise.all([
+        const [ensuredProfile, claimsAdminFlag, sessionOutcome] = await Promise.all([
           ensureUserProfile(nextUser),
           checkAdminAccess(nextUser),
           verifyBackendSession().catch(() => null),
         ]);
         setProfile(ensuredProfile);
         setBackendSession(sessionOutcome);
-        setIsAdmin(Boolean(adminFlag || sessionOutcome?.isAdmin));
+        // Server session is authoritative when reachable; claims-only check never elevates via /admins fallback.
+        const effectiveAdmin = sessionOutcome
+          ? sessionOutcome.isAdmin && claimsAdminFlag
+          : claimsAdminFlag;
+        setIsAdmin(effectiveAdmin);
       } catch (error) {
         setAuthError(
           error instanceof Error ? error.message : 'Unable to load your PennyVault account.'

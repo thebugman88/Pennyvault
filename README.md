@@ -4,24 +4,24 @@
 
 PennyVault is a micro-balance gift card recovery platform designed to give people value for unwanted gift cards containing remaining balances of **$2.00 or less** instead of throwing them away.
 
-> **Current Stage — Phase 3 (Trusted Backend, Database Architecture & Security Enforcement)**
-> PennyVault operates strictly in **Synthetic Sandbox Mode** (`PENNYVAULT_ENV=sandbox`). Do **not** submit real gift card numbers, PINs, or payment credentials. Real card acquisition, live balance verification, merchant clearing, and live reward payouts remain disabled for Phase 4.
+> **Current Stage — Phase 3.5 (Security Remediation, Backend Verification & Deployment Readiness)**
+> PennyVault operates strictly in **Synthetic Sandbox Mode** (`PENNYVAULT_ENV=sandbox`). Do **not** submit real gift card numbers, PINs, or payment credentials. Real card acquisition, live balance verification, merchant clearing, and live reward payouts remain locked behind Phase 3.5 kill switches until Phase 4.
 
 ---
 
 ## Key Capabilities (Working vs. Simulated / IAM-Dependent)
 
-### Working Application & Backend Features
-- **Express + TypeScript API Gateway (`/api/v1/*`, `server.ts`)**: Serves REST API endpoints (`/health`, `/config`, `/merchants`, `/auth/session`, `/submissions`, `/ledger/me`, `/support`, `/admin/*`), verifies Firebase ID tokens, enforces CORS/security headers/timeouts, and serves the Vite dev middleware or production `dist/` SPA on port `3000`.
-- **Full Per-Card Bulk Validation & Fractional Remainder Accounting**: Validates every item in variable-length synthetic card arrays (`1–25`), rejects 13–19 digit PAN-like inputs and duplicates, and carries forward exact hundredths of a Penny Point (`0..99`).
-- **14-State Lifecycle Machine & Append-Only Ledger**: Enforces valid transitions (`draft` -> `submitted` -> `pending_verification` -> `balance_verified` -> `acquired` -> `reward_issued`, plus `disputed`, `flagged_for_fraud`, `reversed`, `rejected`, `cancelled`) with partial-acquisition tier recalculation and immutable `/ledgerEntries`.
-- **Server-Locked `firestore.rules`**: Blocks direct client tampering with balances, `/submissions`, `/ledgerEntries`, `/transactions`, `/rateLimits`, `/idempotencyKeys`, `/admins`, and `/appConfig`.
-- **Owner CLI Admin Provisioning (`/scripts/provision-admin.ts`)**: Assigns/revokes RBAC roles (`super_admin`, `admin`, `financial_operator`, `fraud_reviewer`, `customer_support`, `read_only_auditor`) via Firebase Auth custom claims + `/admins/{uid}`.
+### Working Application & Hardened Backend Features
+- **Compiled Express + TypeScript API Gateway (`/api/v1/*`, `server.ts`, `dist-server/server.js`)**: Serves versioned endpoints (`/health`, `/config`, `/merchants`, `/auth/session`, `/submissions`, `/ledger/me`, `/support`, `/admin/diagnostics`, `/admin/*`) and Vite/dist SPA on port `3000`.
+- **Custom-Claims-Only RBAC & Token Revocation (`server/middleware/auth.ts`)**: Enforces 6 allowlisted admin roles strictly from verified Firebase Auth custom claims + `email_verified === true` + token revocation checks (`verifyIdTokenStrict`), using `/admins/{uid}` solely for restriction/revocation metadata.
+- **Atomic Duplicate Card Lock & Canonical Idempotency**: Locks active/issued synthetic card identifiers transactionally in `/duplicateRegistry` and detects reused idempotency keys with mismatched payloads (`409 IDEMPOTENCY_KEY_CONFLICT`).
+- **Fixed-Precision Fractional Remainder Math & 14-State Lifecycle**: Validates every element of `cards[0..N-1]` (`$0.01–$2.00`), rejects PAN-like strings, carries forward hundredths (`0..99`), supports partial acquisition tier recalculation, and appends immutable `/ledgerEntries`.
+- **Fail-Closed Kill Switches, App Check & Diagnostics**: Locks sandbox kill switches (`sandboxOnly`, `liveVerificationKillSwitch`, `rewardIssuanceKillSwitch`), enforces proxy-safe rate limits (`TRUST_PROXY`), supports Firebase App Check (`APP_CHECK_ENFORCEMENT`), and exposes privileged `/api/v1/admin/diagnostics` cleanly separated from public `/api/v1/health`.
 
 ### Environment-Constrained or Simulated Items
-- **Starter Tier Preview IAM Limitation**: AI Studio's preview runtime verifies Firebase ID tokens cleanly, while Admin SDK Firestore writes (`admin.firestore()`) require GCP IAM permissions active on Cloud Run / owner environments (`503 IAM_RESTRICTED` reported transparently in preview).
-- **Synthetic Card Catalog & Rewards Preview (`/supported-cards`, `/rewards`)**: Placeholder merchant profiles and non-redeemable reward cards only.
-- **Draft Legal Policies (`/legal/*`)**: Marked `DRAFT` pending legal counsel review.
+- **Starter Tier Preview IAM Limitation**: AI Studio's preview runtime verifies Firebase ID tokens cleanly, while Admin SDK Firestore writes and revocation lookups require GCP IAM permissions active on Cloud Run / owner environments (`IAM_RESTRICTED` reported transparently).
+- **CI/Local-Only Docker & Firestore Emulator Suite**: `.github/workflows/ci.yml` configures Java 21 for `npm run test:emulator` (`tests/firestore.emulator.test.ts`); Docker/Java are absent in the workspace container.
+- **Synthetic Card Catalog & Draft Policies**: `/supported-cards`, `/trade-in`, `/rewards` use placeholder synthetic data, and `/legal/*` remain `DRAFT` pending legal counsel review.
 
 ---
 
@@ -29,20 +29,17 @@ PennyVault is a micro-balance gift card recovery platform designed to give peopl
 
 1. Install dependencies:
    ```bash
-   npm install
+   bun install --frozen-lockfile   # or: npm install
    ```
 2. Start the full-stack dev server (Express API gateway + Vite SPA on port `3000`):
    ```bash
    npm run dev
    ```
-3. Verify TypeScript, Firestore rules linting, automated tests, and production bundle:
+3. Verify TypeScript, Firestore rules linting, tests, frontend build, and server build:
    ```bash
-   npm run lint
-   npm run lint:rules
-   npm test
-   npm run build
+   npm run lint && npm run lint:rules && npm test && npm run build && npm run build:server
    ```
-4. Run the production server natively on Node 22:
+4. Run the compiled production server natively on Node 22:
    ```bash
    NODE_ENV=production npm start
    ```
@@ -52,14 +49,12 @@ PennyVault is a micro-balance gift card recovery platform designed to give peopl
 ## Documentation Index
 
 - [`AGENTS.md`](./AGENTS.md) — Permanent rules for AI coding agents and engineers
-- [`BACKEND.md`](./BACKEND.md) — Express `/api/v1` gateway, middleware, and module architecture
-- [`ADMIN_SETUP.md`](./ADMIN_SETUP.md) — RBAC roles and `/scripts/provision-admin.ts` guide
+- [`SECURITY_AUDIT.md`](./SECURITY_AUDIT.md) — Phase 3.5 security audit findings and remediation matrix
+- [`DEPLOYMENT_CHECKLIST.md`](./DEPLOYMENT_CHECKLIST.md) & [`CI_CD.md`](./CI_CD.md) — Pre-deploy gates, container build, and GitHub Actions CI
+- [`BACKEND.md`](./BACKEND.md) — Express `/api/v1` gateway, middleware, and compiled server architecture
+- [`ADMIN_SETUP.md`](./ADMIN_SETUP.md) — RBAC roles, token refresh, and `/scripts/provision-admin.ts` guide
 - [`FINANCIAL_LEDGER.md`](./FINANCIAL_LEDGER.md) — Fixed-precision remainder math, ledger entries, and 14-state lifecycle
-- [`SANDBOX.md`](./SANDBOX.md) — Synthetic sandbox boundaries and safety kill switches
-- [`API.md`](./API.md) — Versioned `/api/v1` endpoints, request/response schemas, and error codes
-- [`DATABASE.md`](./DATABASE.md) — Firestore schema, collections, composite indexes, and security locks
-- [`SECURITY.md`](./SECURITY.md) — Threat model, rules invariants, RBAC, and IAM boundaries
-- [`TESTING.md`](./TESTING.md) — Automated unit/API/rules tests and emulator suite guide
-- [`DEPLOYMENT.md`](./DEPLOYMENT.md) & [`MIGRATION.md`](./MIGRATION.md) — Cloud Run Dockerfile, Firebase deployment, and upgrade steps
-- [`COST_ANALYSIS.md`](./COST_ANALYSIS.md) — Quota protection, rate limiting, and Cloud Run cost design
+- [`SANDBOX.md`](./SANDBOX.md) — Synthetic sandbox boundaries and fail-closed kill switches
+- [`API.md`](./API.md), [`DATABASE.md`](./DATABASE.md), [`SECURITY.md`](./SECURITY.md) — Endpoints, Firestore schema/indexes, and threat model
+- [`TESTING.md`](./TESTING.md), [`DEPLOYMENT.md`](./DEPLOYMENT.md), [`MIGRATION.md`](./MIGRATION.md) — Test suites, Cloud Run deployment, and Phase 3.5 migration CLI
 - [`ROADMAP.md`](./ROADMAP.md), [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md), [`KNOWN_ISSUES.md`](./KNOWN_ISSUES.md), [`TODO.md`](./TODO.md)

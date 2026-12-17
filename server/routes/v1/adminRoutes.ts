@@ -10,12 +10,13 @@ import {
   mapLedgerEntry,
 } from '../../adapters/firestoreVaultAdapter.ts';
 import { getFirebaseAdminFirestore } from '../../config/firebaseAdmin.ts';
-import { hasPermission } from '../../config/rbac.ts';
+import { hasPermission, ROLE_PERMISSIONS } from '../../config/rbac.ts';
 import {
   AuthError,
   type AuthenticatedRequest,
-  requireAuthenticatedUser,
+  requireAdminAccess,
   requirePermission,
+  requireSensitiveAuthenticatedUser,
   requireVerifiedEmail,
 } from '../../middleware/auth.ts';
 import { enforceEdgeRateLimit } from '../../middleware/rateLimit.ts';
@@ -23,11 +24,16 @@ import {
   getRuntimeAppConfig,
   updateRuntimeAppConfig,
 } from '../../services/appConfigService.ts';
-import { buildBackendHealthStatus } from '../../services/healthService.ts';
+import {
+  buildBackendDiagnosticsReport,
+  buildBackendHealthStatus,
+} from '../../services/healthService.ts';
 import { getIntegrationReadinessSnapshot } from '../../services/integrationService.ts';
 import { computeLedgerMutation } from '../../services/ledgerService.ts';
 import { isValidLifecycleState } from '../../services/transactionStateMachine.ts';
 import {
+  computeCanonicalPayloadHash,
+  ConflictError,
   NotFoundError,
   transitionAuthoritativeSubmission,
 } from '../../services/vaultEngine.ts';
@@ -36,9 +42,24 @@ import { RequestValidationError } from '../../validators/submissionValidator.ts'
 export const adminRouter = Router();
 
 adminRouter.use(
-  requireAuthenticatedUser,
+  requireSensitiveAuthenticatedUser,
   requireVerifiedEmail,
+  requireAdminAccess,
   enforceEdgeRateLimit('admin_operation')
+);
+
+adminRouter.get(
+  '/diagnostics',
+  requirePermission('health:read'),
+  async (req, res, next) => {
+    try {
+      const authReq = req as AuthenticatedRequest;
+      const diagnostics = await buildBackendDiagnosticsReport(authReq.requestId);
+      res.json(diagnostics);
+    } catch (error) {
+      next(error);
+    }
+  }
 );
 
 adminRouter.get(
@@ -47,29 +68,57 @@ adminRouter.get(
   async (req, res, next) => {
     try {
       const authReq = req as AuthenticatedRequest;
+      const role = authReq.caller.role;
       const db = getFirebaseAdminFirestore();
-      const [health, config, usersSnap, subsSnap, ledgerSnap, auditsSnap, rateLimitsSnap] =
-        await Promise.all([
-          buildBackendHealthStatus(authReq.requestId),
-          getRuntimeAppConfig(),
-          db.collection('users').limit(100).get(),
-          db.collection('submissions').orderBy('createdAt', 'desc').limit(50).get(),
-          db.collection('ledgerEntries').orderBy('createdAt', 'desc').limit(50).get(),
-          db.collection('securityAudits').orderBy('createdAt', 'desc').limit(30).get(),
-          db.collection('rateLimits').limit(30).get(),
-        ]);
 
-      const users = usersSnap.docs.map((d) =>
-        mapFirestoreUser(d.data() as Record<string, unknown>, d.id)
-      );
-      const submissions = subsSnap.docs.map((d) =>
-        mapFirestoreSubmission(d.data() as Record<string, unknown>, d.id)
-      );
-      const ledgerEntries = ledgerSnap.docs.map((d) =>
-        mapLedgerEntry(d.data() as Record<string, unknown>, d.id)
-      );
-      const audits = auditsSnap.docs.map((d) => d.data());
-      const rateLimits = rateLimitsSnap.docs.map((d) => d.data());
+      const canReadUsers = hasPermission(role, 'users:read');
+      const canReadSubmissions = hasPermission(role, 'submissions:read');
+      const canReadLedger = hasPermission(role, 'ledger:read');
+      const canReadAudits = hasPermission(role, 'audits:read');
+      const canReadRateLimits = hasPermission(role, 'rate_limits:read');
+      const canReadIntegrations = hasPermission(role, 'integrations:read');
+
+      const [
+        health,
+        diagnostics,
+        config,
+        usersSnap,
+        subsSnap,
+        ledgerSnap,
+        auditsSnap,
+        rateLimitsSnap,
+      ] = await Promise.all([
+        buildBackendHealthStatus(authReq.requestId),
+        buildBackendDiagnosticsReport(authReq.requestId),
+        getRuntimeAppConfig(),
+        canReadUsers ? db.collection('users').limit(100).get() : Promise.resolve(null),
+        canReadSubmissions
+          ? db.collection('submissions').orderBy('createdAt', 'desc').limit(50).get()
+          : Promise.resolve(null),
+        canReadLedger
+          ? db.collection('ledgerEntries').orderBy('createdAt', 'desc').limit(50).get()
+          : Promise.resolve(null),
+        canReadAudits
+          ? db.collection('securityAudits').orderBy('createdAt', 'desc').limit(30).get()
+          : Promise.resolve(null),
+        canReadRateLimits
+          ? db.collection('rateLimits').orderBy('updatedAt', 'desc').limit(30).get()
+          : Promise.resolve(null),
+      ]);
+
+      const users = usersSnap
+        ? usersSnap.docs.map((d) => mapFirestoreUser(d.data() as Record<string, unknown>, d.id))
+        : [];
+      const submissions = subsSnap
+        ? subsSnap.docs.map((d) =>
+            mapFirestoreSubmission(d.data() as Record<string, unknown>, d.id)
+          )
+        : [];
+      const ledgerEntries = ledgerSnap
+        ? ledgerSnap.docs.map((d) => mapLedgerEntry(d.data() as Record<string, unknown>, d.id))
+        : [];
+      const audits = auditsSnap ? auditsSnap.docs.map((d) => d.data()) : [];
+      const rateLimits = rateLimitsSnap ? rateLimitsSnap.docs.map((d) => d.data()) : [];
 
       const liabilityTotals = users.reduce(
         (acc, u) => ({
@@ -90,9 +139,19 @@ adminRouter.get(
 
       res.json({
         requestId: authReq.requestId,
+        role,
+        permissions: ROLE_PERMISSIONS[role],
         health,
+        diagnostics,
         config,
-        integrations: getIntegrationReadinessSnapshot(config),
+        integrations: canReadIntegrations
+          ? getIntegrationReadinessSnapshot(config)
+          : {
+              sandboxOnly: config.sandboxOnly,
+              liveVerificationKillSwitch: config.liveVerificationKillSwitch,
+              rewardIssuanceKillSwitch: config.rewardIssuanceKillSwitch,
+              connectors: [],
+            },
         users,
         submissions,
         ledgerEntries,
@@ -211,11 +270,23 @@ adminRouter.post(
       const config = await getRuntimeAppConfig();
       const db = getFirebaseAdminFirestore();
       const runner = new FirestoreVaultAdapter(db);
+      const payloadHash = computeCanonicalPayloadHash({
+        environment: config.environmentMode,
+        userId,
+        pointsDelta,
+        reason,
+      });
 
       const result = await runner.run(async (tx) => {
-        const scopedKey = `adj_${userId}_${idempotencyKey}`;
+        const scopedKey = `adj_${config.environmentMode}_${userId}_${idempotencyKey}`;
         const existing = await tx.getIdempotency(scopedKey);
         if (existing) {
+          if (existing.payloadHash && existing.payloadHash !== payloadHash) {
+            throw new ConflictError(
+              'Idempotency key was previously used for a different ledger adjustment payload.',
+              'IDEMPOTENCY_KEY_CONFLICT'
+            );
+          }
           return { idempotentReplay: true, ...existing.responsePayload };
         }
 
@@ -279,6 +350,8 @@ adminRouter.post(
           userId: authReq.caller.uid,
           operation: 'ledger_adjust',
           resourceId: ledgerEntryId,
+          payloadHash,
+          environment: config.environmentMode,
           responsePayload: { ledgerEntryId, transactionId },
           createdAtMs: tx.nowMs,
         });
@@ -351,7 +424,11 @@ adminRouter.get(
     try {
       const authReq = req as AuthenticatedRequest;
       const db = getFirebaseAdminFirestore();
-      const snap = await db.collection('rateLimits').limit(50).get();
+      const snap = await db
+        .collection('rateLimits')
+        .orderBy('updatedAt', 'desc')
+        .limit(50)
+        .get();
       res.json({
         requestId: authReq.requestId,
         rateLimits: snap.docs.map((d) => d.data()),

@@ -1,8 +1,14 @@
-import type { BackendHealthStatus } from '../../src/types/pennyvault.ts';
+import type {
+  BackendDiagnosticsReport,
+  BackendHealthStatus,
+  DiagnosticStatusLabel,
+} from '../../src/types/pennyvault.ts';
 import { loadServerEnvironment } from '../config/env.ts';
 import {
   getFirebaseAdminAuth,
+  probeAuthAdminReadiness,
   probeFirestoreAdminConnectivity,
+  probeFirestoreDiagnostics,
 } from '../config/firebaseAdmin.ts';
 import { getRuntimeAppConfig } from './appConfigService.ts';
 
@@ -12,11 +18,11 @@ export async function buildBackendHealthStatus(
   requestId: string
 ): Promise<BackendHealthStatus> {
   const env = loadServerEnvironment();
-  let adminSdkStatus: 'initialized' | 'error' = 'initialized';
+  let adminSdkStatus: DiagnosticStatusLabel = 'CONNECTED';
   try {
     getFirebaseAdminAuth();
   } catch {
-    adminSdkStatus = 'error';
+    adminSdkStatus = 'UNAVAILABLE';
   }
 
   const [firestoreProbe, config] = await Promise.all([
@@ -25,23 +31,22 @@ export async function buildBackendHealthStatus(
   ]);
 
   const healthy =
-    adminSdkStatus === 'initialized' && firestoreProbe.status === 'connected';
+    adminSdkStatus === 'CONNECTED' && firestoreProbe.status === 'CONNECTED';
 
   return {
     status: healthy ? 'ok' : 'degraded',
     service: 'pennyvault-api-gateway',
-    version: 'phase-3.0.0',
+    version: 'phase-3.5.0',
     environment: config.environmentMode || env.environmentMode,
     uptimeSeconds: Math.floor((Date.now() - processStartedAtMs) / 1000),
     timestamp: new Date().toISOString(),
     requestId,
     checks: {
-      expressApi: 'ready',
+      expressApi: 'CONNECTED',
       firebaseAdminSdk: adminSdkStatus,
-      idTokenVerification: 'ready',
-      firestoreAdmin: firestoreProbe.status,
-      firestoreDatabaseId: env.firebaseConfig.firestoreDatabaseId,
-      ...(firestoreProbe.detail ? { detail: firestoreProbe.detail } : {}),
+      idTokenVerification: adminSdkStatus === 'CONNECTED' ? 'CONNECTED' : 'UNAVAILABLE',
+      firestoreConnectivity: firestoreProbe.status,
+      appCheckMode: env.appCheckEnforcement,
     },
     flags: {
       sandboxOnly: config.sandboxOnly,
@@ -50,5 +55,51 @@ export async function buildBackendHealthStatus(
       liveVerificationKillSwitch: config.liveVerificationKillSwitch,
       rewardIssuanceKillSwitch: config.rewardIssuanceKillSwitch,
     },
+  };
+}
+
+export async function buildBackendDiagnosticsReport(
+  requestId: string
+): Promise<BackendDiagnosticsReport> {
+  const env = loadServerEnvironment();
+  const [fsDiag, authDiag, config] = await Promise.all([
+    probeFirestoreDiagnostics(),
+    probeAuthAdminReadiness(),
+    getRuntimeAppConfig(),
+  ]);
+
+  const remediationHints = [
+    ...fsDiag.detailHints,
+    ...(authDiag.hint ? [authDiag.hint] : []),
+  ];
+
+  if (env.appCheckEnforcement === 'off') {
+    remediationHints.push(
+      'App Check enforcement is currently "off". Set VITE_FIREBASE_APPCHECK_SITE_KEY and APP_CHECK_ENFORCEMENT="monitor" or "enforce" before public beta.'
+    );
+  }
+
+  const healthy =
+    fsDiag.firestoreConnectivity === 'CONNECTED' &&
+    fsDiag.compositeIndexes === 'CONNECTED' &&
+    authDiag.status === 'CONNECTED';
+
+  return {
+    requestId,
+    status: healthy ? 'ok' : 'degraded',
+    timestamp: new Date().toISOString(),
+    environment: config.environmentMode || env.environmentMode,
+    projectId: env.firebaseConfig.projectId,
+    firestoreDatabaseId: env.firebaseConfig.firestoreDatabaseId,
+    checks: {
+      firestoreConnectivity: fsDiag.firestoreConnectivity,
+      firestoreRead: fsDiag.firestoreRead,
+      firestoreWrite: fsDiag.firestoreWrite,
+      compositeIndexes: fsDiag.compositeIndexes,
+      adminAuthReadiness: authDiag.status,
+      appCheckEnforcement: env.appCheckEnforcement,
+      tokenRevocationCheck: env.requireTokenRevocationCheck,
+    },
+    remediationHints,
   };
 }

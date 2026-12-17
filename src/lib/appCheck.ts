@@ -1,10 +1,15 @@
 import { FirebaseApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
+import {
+  AppCheck,
+  getToken,
+  initializeAppCheck,
+  ReCaptchaV3Provider,
+} from 'firebase/app-check';
 
-let appCheckInitialized = false;
+let appCheckInstance: AppCheck | null = null;
 
 export function prepareAppCheck(app: FirebaseApp): boolean {
-  if (appCheckInitialized) return true;
+  if (appCheckInstance) return true;
   if (typeof window === 'undefined') return false;
 
   const siteKey = import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY;
@@ -13,14 +18,23 @@ export function prepareAppCheck(app: FirebaseApp): boolean {
   }
 
   try {
-    initializeAppCheck(app, {
+    appCheckInstance = initializeAppCheck(app, {
       provider: new ReCaptchaV3Provider(siteKey.trim()),
       isTokenAutoRefreshEnabled: true,
     });
-    appCheckInitialized = true;
     return true;
   } catch (error) {
     console.warn('App Check initialization skipped:', error);
     return false;
+  }
+}
+
+export async function getAppCheckTokenValue(): Promise<string | null> {
+  if (!appCheckInstance) return null;
+  try {
+    const result = await getToken(appCheckInstance, false);
+    return result.token || null;
+  } catch {
+    return null;
   }
 }

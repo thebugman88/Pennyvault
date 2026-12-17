@@ -116,13 +116,21 @@ async function main() {
     });
 
     const batch = db.batch();
-    batch.set(db.collection('admins').doc(opts.uid), {
-      uid: opts.uid,
-      email: userRecord.email.slice(0, 160),
-      role: opts.role,
-      grantedBy: opts.actor,
-      createdAt: FieldValue.serverTimestamp(),
-    });
+    batch.set(
+      db.collection('admins').doc(opts.uid),
+      {
+        uid: opts.uid,
+        email: userRecord.email.slice(0, 160),
+        role: opts.role,
+        active: true,
+        disabled: false,
+        revoked: false,
+        grantedBy: opts.actor,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     const userDocRef = db.collection('users').doc(opts.uid);
     const userDocSnap = await userDocRef.get();
@@ -145,7 +153,7 @@ async function main() {
 
     await batch.commit();
     console.log(
-      `Successfully granted "${opts.role}" to ${opts.uid}. The user must sign out and back in to refresh their ID token.`
+      `Successfully granted "${opts.role}" to ${opts.uid}. The user must sign out and sign back in (or call getIdToken(true)) to refresh their ID token.`
     );
     return;
   }
@@ -165,7 +173,21 @@ async function main() {
     await auth.setCustomUserClaims(opts.uid, nextClaims);
 
     const batch = db.batch();
-    batch.delete(db.collection('admins').doc(opts.uid));
+    // Write explicit revocation tombstone so any cached token is blocked immediately
+    batch.set(
+      db.collection('admins').doc(opts.uid),
+      {
+        uid: opts.uid,
+        email: (userRecord.email || '').slice(0, 160),
+        active: false,
+        disabled: true,
+        revoked: true,
+        revokedBy: opts.actor,
+        revokedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     const userDocRef = db.collection('users').doc(opts.uid);
     const userDocSnap = await userDocRef.get();
@@ -188,7 +210,9 @@ async function main() {
 
     await batch.commit();
     await auth.revokeRefreshTokens(opts.uid);
-    console.log(`Successfully revoked admin privileges and refresh tokens for ${opts.uid}.`);
+    console.log(
+      `Successfully revoked admin claims, wrote restriction tombstone, and revoked refresh tokens for ${opts.uid}.`
+    );
   }
 }
 

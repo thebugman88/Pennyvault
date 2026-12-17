@@ -1,4 +1,5 @@
 import type {
+  DuplicateRegistryRecord,
   LedgerEntryRecord,
   PointTransaction,
   RateLimitWindowSummary,
@@ -16,13 +17,12 @@ import type {
 
 /**
  * Atomic in-memory transactional vault adapter used in automated unit,
- * concurrency, idempotency, rate-limiting, and reconciliation test suites.
- * Uses a promise mutex queue so concurrent calls serialize identically to
- * optimistic Firestore transaction retries without requiring live GCP IAM.
+ * concurrency, idempotency, rate-limiting, duplicate-lock, and reconciliation suites.
  */
 export class InMemoryVaultAdapter implements VaultTransactionRunner {
   public readonly users = new Map<string, UserProfile>();
   public readonly submissions = new Map<string, TradeInSubmission>();
+  public readonly duplicateRegistry = new Map<string, DuplicateRegistryRecord>();
   public readonly rateLimits = new Map<
     string,
     RateLimitCounterState & RateLimitWindowSummary
@@ -53,12 +53,14 @@ export class InMemoryVaultAdapter implements VaultTransactionRunner {
     });
     await prev;
 
-    // Stage snapshots so failed transactions roll back cleanly
     const usersSnapshot = new Map(
       Array.from(this.users.entries()).map(([k, v]) => [k, structuredClone(v)])
     );
     const subsSnapshot = new Map(
       Array.from(this.submissions.entries()).map(([k, v]) => [k, structuredClone(v)])
+    );
+    const dupSnapshot = new Map(
+      Array.from(this.duplicateRegistry.entries()).map(([k, v]) => [k, structuredClone(v)])
     );
     const rateSnapshot = new Map(
       Array.from(this.rateLimits.entries()).map(([k, v]) => [k, structuredClone(v)])
@@ -92,6 +94,13 @@ export class InMemoryVaultAdapter implements VaultTransactionRunner {
         },
         saveSubmission: async (sub) => {
           this.submissions.set(sub.id, structuredClone(sub));
+        },
+        getDuplicateRecord: async (registryId) => {
+          const rec = this.duplicateRegistry.get(registryId);
+          return rec ? structuredClone(rec) : null;
+        },
+        saveDuplicateRecord: async (record) => {
+          this.duplicateRegistry.set(record.id, structuredClone(record));
         },
         getRateLimit: async (key) => {
           const rec = this.rateLimits.get(key);
@@ -150,11 +159,12 @@ export class InMemoryVaultAdapter implements VaultTransactionRunner {
       const result = await fn(ctx);
       return result;
     } catch (error) {
-      // Roll back staged mutations on error (excluding rate-limit counter increments if desired; wait: in Firestore, throwing aborts the whole transaction unless rate-limit is committed outside; keep atomic rollback accurate)
       this.users.clear();
       usersSnapshot.forEach((v, k) => this.users.set(k, v));
       this.submissions.clear();
       subsSnapshot.forEach((v, k) => this.submissions.set(k, v));
+      this.duplicateRegistry.clear();
+      dupSnapshot.forEach((v, k) => this.duplicateRegistry.set(k, v));
       this.rateLimits.clear();
       rateSnapshot.forEach((v, k) => this.rateLimits.set(k, v));
       this.idempotencyKeys.clear();

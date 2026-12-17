@@ -1,4 +1,4 @@
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { Router } from 'express';
 import { SYNTHETIC_TEST_MERCHANTS, SYNTHETIC_TEST_PRESETS } from '../../../src/lib/syntheticCatalog.ts';
 import { type SupportTopic, VALIDATION_LIMITS } from '../../../src/lib/validationConstants.ts';
@@ -46,30 +46,69 @@ ledgerAndCatalogRouter.get(
   async (req, res, next) => {
     try {
       const authReq = req as AuthenticatedRequest;
+      const rawLimit = Number.parseInt(String(req.query.limit ?? '50'), 10);
+      const pageLimit = Number.isFinite(rawLimit)
+        ? Math.min(Math.max(rawLimit, 1), 100)
+        : 50;
+
+      const rawCursor = req.query.cursor;
+      let cursorMs: number | null = null;
+      if (rawCursor !== undefined && String(rawCursor).trim() !== '') {
+        const parsed = Number.parseInt(String(rawCursor), 10);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          throw new RequestValidationError('cursor must be a valid epoch millisecond timestamp.');
+        }
+        cursorMs = parsed;
+      }
+
       const db = getFirebaseAdminFirestore();
-      const [ledgerSnap, userSnap] = await Promise.all([
+      let pageQuery = db
+        .collection('ledgerEntries')
+        .where('userId', '==', authReq.caller.uid)
+        .orderBy('createdAt', 'desc');
+
+      if (cursorMs !== null) {
+        pageQuery = pageQuery.startAfter(Timestamp.fromMillis(cursorMs));
+      }
+
+      const [ledgerPageSnap, allForReconcileSnap, userSnap] = await Promise.all([
+        pageQuery.limit(pageLimit + 1).get(),
         db
           .collection('ledgerEntries')
           .where('userId', '==', authReq.caller.uid)
-          .limit(50)
+          .orderBy('createdAt', 'desc')
           .get(),
         db.collection('users').doc(authReq.caller.uid).get(),
       ]);
 
-      const entries = ledgerSnap.docs
-        .map((d) => mapLedgerEntry(d.data() as Record<string, unknown>, d.id))
-        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const hasMore = ledgerPageSnap.docs.length > pageLimit;
+      const entries = ledgerPageSnap.docs
+        .slice(0, pageLimit)
+        .map((d) => mapLedgerEntry(d.data() as Record<string, unknown>, d.id));
+      const nextCursor =
+        hasMore && entries.length > 0
+          ? String(entries[entries.length - 1].createdAtMs)
+          : null;
 
-      const reconciled = reconcileLedgerEntries(entries);
+      const allEntries = allForReconcileSnap.docs.map((d) =>
+        mapLedgerEntry(d.data() as Record<string, unknown>, d.id)
+      );
+      const reconciled = reconcileLedgerEntries(allEntries);
       const userData = (userSnap.data() as Record<string, unknown> | undefined) ?? {};
 
       res.json({
         requestId: authReq.requestId,
         entries,
+        hasMore,
+        nextCursor,
+        totalEntryCount: allEntries.length,
         reconciled,
         summaryMatchesLedger:
           Number(userData.availablePoints ?? 0) === reconciled.availablePoints &&
           Number(userData.pendingPoints ?? 0) === reconciled.pendingPoints &&
+          Number(userData.reservedPoints ?? 0) === reconciled.reservedPoints &&
+          Number(userData.redeemedPoints ?? 0) === reconciled.redeemedPoints &&
+          Number(userData.reversedPoints ?? 0) === reconciled.reversedPoints &&
           Number(userData.fractionalRemainderHundredths ?? 0) ===
             reconciled.fractionalRemainderHundredths,
       });

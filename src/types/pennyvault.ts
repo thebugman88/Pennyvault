@@ -42,6 +42,14 @@ export type LegalPolicyKey =
   | 'electronic-signature'
   | 'accessibility';
 
+export type DiagnosticStatusLabel =
+  | 'CONNECTED'
+  | 'DEGRADED'
+  | 'IAM_RESTRICTED'
+  | 'NOT_CONFIGURED'
+  | 'UNAVAILABLE'
+  | 'DISABLED';
+
 export interface TradeInCard {
   category?: RewardCategory;
   merchant: string;
@@ -77,6 +85,19 @@ export interface TradeInSubmission {
   cards: TradeInCard[];
   reviewNote?: string;
   reviewedBy?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface DuplicateRegistryRecord {
+  id: string;
+  environment: EnvironmentMode;
+  cardFingerprint: string;
+  testLabelNormalized: string;
+  merchant: string;
+  submissionId: string;
+  userId: string;
+  status: 'active' | 'issued' | 'released';
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -217,12 +238,11 @@ export interface BackendHealthStatus {
   timestamp: string;
   requestId: string;
   checks: {
-    expressApi: 'ready';
-    firebaseAdminSdk: 'initialized' | 'error';
-    idTokenVerification: 'ready';
-    firestoreAdmin: 'connected' | 'iam_restricted' | 'error';
-    firestoreDatabaseId: string;
-    detail?: string;
+    expressApi: DiagnosticStatusLabel;
+    firebaseAdminSdk: DiagnosticStatusLabel;
+    idTokenVerification: DiagnosticStatusLabel;
+    firestoreConnectivity: DiagnosticStatusLabel;
+    appCheckMode: 'off' | 'monitor' | 'enforce';
   };
   flags: {
     sandboxOnly: boolean;
@@ -231,6 +251,25 @@ export interface BackendHealthStatus {
     liveVerificationKillSwitch: boolean;
     rewardIssuanceKillSwitch: boolean;
   };
+}
+
+export interface BackendDiagnosticsReport {
+  requestId: string;
+  status: 'ok' | 'degraded';
+  timestamp: string;
+  environment: EnvironmentMode;
+  projectId: string;
+  firestoreDatabaseId: string;
+  checks: {
+    firestoreConnectivity: DiagnosticStatusLabel;
+    firestoreRead: DiagnosticStatusLabel;
+    firestoreWrite: DiagnosticStatusLabel;
+    compositeIndexes: DiagnosticStatusLabel;
+    adminAuthReadiness: DiagnosticStatusLabel;
+    appCheckEnforcement: 'off' | 'monitor' | 'enforce';
+    tokenRevocationCheck: boolean;
+  };
+  remediationHints: string[];
 }
 
 export interface RateLimitWindowSummary {
@@ -247,4 +286,3 @@ export interface AdminRoleClaimInfo {
   admin: boolean;
   role: AdminRole | 'member';
 }
-

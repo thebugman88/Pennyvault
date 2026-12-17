@@ -41,6 +41,14 @@
       ]
     },
     {
+      "collectionGroup": "policyAcceptances",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "acceptedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "securityAudits",
       "queryScope": "COLLECTION",
       "fields": [

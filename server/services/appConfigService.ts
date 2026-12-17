@@ -15,96 +15,55 @@ let cachedServerConfig: {
 
 const CONFIG_TTL_MS = 60_000;
 
-export async function getRuntimeAppConfig(): Promise<PennyVaultRuntimeConfig> {
-  const now = Date.now();
-  if (cachedServerConfig && cachedServerConfig.expiresAtMs > now) {
-    return cachedServerConfig.value;
-  }
-
-  const env = loadServerEnvironment();
-  const baseDefault: PennyVaultRuntimeConfig = {
-    ...DEFAULT_APP_CONFIG,
-    environmentMode: env.environmentMode,
-    sandboxOnly: env.environmentMode === 'sandbox' ? true : DEFAULT_APP_CONFIG.sandboxOnly,
-  };
-
-  try {
-    const snap = await getFirebaseAdminFirestore()
-      .collection('appConfig')
-      .doc('public')
-      .get();
-
-    if (!snap.exists) {
-      cachedServerConfig = { value: baseDefault, expiresAtMs: now + CONFIG_TTL_MS };
-      return baseDefault;
-    }
-
-    const data = snap.data() as Record<string, unknown>;
-    const merged: PennyVaultRuntimeConfig = {
-      ...baseDefault,
-      maxBalanceCents: Number(data.maxBalanceCents ?? baseDefault.maxBalanceCents),
-      minBalanceCents: Number(data.minBalanceCents ?? baseDefault.minBalanceCents),
-      tier1RatePercent: Number(data.tier1RatePercent ?? baseDefault.tier1RatePercent),
-      tier2RatePercent: Number(data.tier2RatePercent ?? baseDefault.tier2RatePercent),
-      tier3RatePercent: Number(data.tier3RatePercent ?? baseDefault.tier3RatePercent),
-      pointsPerDollar: Number(data.pointsPerDollar ?? baseDefault.pointsPerDollar),
-      maxCardsPerSubmission: Number(
-        data.maxCardsPerSubmission ?? baseDefault.maxCardsPerSubmission
-      ),
-      dailySubmissionLimit: Number(
-        data.dailySubmissionLimit ?? baseDefault.dailySubmissionLimit
-      ),
-      submissionCooldownSeconds: Number(
-        data.submissionCooldownSeconds ?? baseDefault.submissionCooldownSeconds
-      ),
-      bulkHourlyLimit: Number(data.bulkHourlyLimit ?? baseDefault.bulkHourlyLimit),
-      supportDailyLimit: Number(data.supportDailyLimit ?? baseDefault.supportDailyLimit),
-      supportCooldownSeconds: Number(
-        data.supportCooldownSeconds ?? baseDefault.supportCooldownSeconds
-      ),
-      apiRequestsPerMinute: Number(
-        data.apiRequestsPerMinute ?? baseDefault.apiRequestsPerMinute
-      ),
-      currentPolicyVersion: String(
-        data.currentPolicyVersion ?? baseDefault.currentPolicyVersion
-      ),
-      sandboxOnly: Boolean(data.sandboxOnly ?? baseDefault.sandboxOnly),
-      environmentMode: VALIDATION_LIMITS.ENVIRONMENT_MODES.includes(
-        data.environmentMode as EnvironmentMode
-      )
-        ? (data.environmentMode as EnvironmentMode)
-        : baseDefault.environmentMode,
-      maintenanceMode: Boolean(data.maintenanceMode ?? baseDefault.maintenanceMode),
-      submissionsSuspended: Boolean(
-        data.submissionsSuspended ?? baseDefault.submissionsSuspended
-      ),
-      liveVerificationKillSwitch: Boolean(
-        data.liveVerificationKillSwitch ?? baseDefault.liveVerificationKillSwitch
-      ),
-      rewardIssuanceKillSwitch: Boolean(
-        data.rewardIssuanceKillSwitch ?? baseDefault.rewardIssuanceKillSwitch
-      ),
-    };
-
-    cachedServerConfig = { value: merged, expiresAtMs: now + CONFIG_TTL_MS };
-    return merged;
-  } catch (error) {
-    if (!isIamPermissionDeniedError(error)) {
-      console.warn('getRuntimeAppConfig fallback to defaults:', error);
-    }
-    return baseDefault;
-  }
+export function clearRuntimeAppConfigCache(): void {
+  cachedServerConfig = null;
 }
 
-export async function updateRuntimeAppConfig(params: {
-  patch: Partial<PennyVaultRuntimeConfig>;
-  actorUid: string;
-  requestId: string;
-}): Promise<PennyVaultRuntimeConfig> {
-  const current = await getRuntimeAppConfig();
+export function validateAndApplyConfigPatch(
+  current: PennyVaultRuntimeConfig,
+  patch: Partial<PennyVaultRuntimeConfig>
+): PennyVaultRuntimeConfig {
+  if (patch.sandboxOnly === false) {
+    throw new RequestValidationError(
+      'Phase 3.5 sandbox lock: sandboxOnly cannot be disabled before Phase 4 licensing.',
+      { lockedField: 'sandboxOnly' }
+    );
+  }
+  if (patch.liveVerificationKillSwitch === false) {
+    throw new RequestValidationError(
+      'Phase 3.5 kill-switch lock: liveVerificationKillSwitch must remain enabled.',
+      { lockedField: 'liveVerificationKillSwitch' }
+    );
+  }
+  if (patch.rewardIssuanceKillSwitch === false) {
+    throw new RequestValidationError(
+      'Phase 3.5 kill-switch lock: rewardIssuanceKillSwitch must remain enabled.',
+      { lockedField: 'rewardIssuanceKillSwitch' }
+    );
+  }
+  if (
+    patch.environmentMode !== undefined &&
+    patch.environmentMode !== current.environmentMode
+  ) {
+    throw new RequestValidationError(
+      'environmentMode is controlled by server deployment environment and cannot be altered at runtime.',
+      { lockedField: 'environmentMode' }
+    );
+  }
+  if (patch.pointsPerDollar !== undefined && patch.pointsPerDollar !== 100) {
+    throw new RequestValidationError('pointsPerDollar is fixed at 100 Penny Points per $1.00.', {
+      lockedField: 'pointsPerDollar',
+    });
+  }
+
   const next: PennyVaultRuntimeConfig = {
     ...current,
-    ...params.patch,
+    ...patch,
+    sandboxOnly: true,
+    liveVerificationKillSwitch: true,
+    rewardIssuanceKillSwitch: true,
+    environmentMode: current.environmentMode,
+    pointsPerDollar: 100,
   };
 
   if (
@@ -138,12 +97,130 @@ export async function updateRuntimeAppConfig(params: {
     throw new RequestValidationError('dailySubmissionLimit must be in [1..100].');
   }
   if (
+    !Number.isInteger(next.bulkHourlyLimit) ||
+    next.bulkHourlyLimit < 1 ||
+    next.bulkHourlyLimit > 50
+  ) {
+    throw new RequestValidationError('bulkHourlyLimit must be in [1..50].');
+  }
+  if (
     !Number.isInteger(next.submissionCooldownSeconds) ||
     next.submissionCooldownSeconds < 0 ||
     next.submissionCooldownSeconds > 3600
   ) {
     throw new RequestValidationError('submissionCooldownSeconds must be in [0..3600].');
   }
+  if (
+    !Number.isInteger(next.supportDailyLimit) ||
+    next.supportDailyLimit < 1 ||
+    next.supportDailyLimit > 25
+  ) {
+    throw new RequestValidationError('supportDailyLimit must be in [1..25].');
+  }
+  if (
+    !Number.isInteger(next.supportCooldownSeconds) ||
+    next.supportCooldownSeconds < 0 ||
+    next.supportCooldownSeconds > 3600
+  ) {
+    throw new RequestValidationError('supportCooldownSeconds must be in [0..3600].');
+  }
+  if (
+    !Number.isInteger(next.apiRequestsPerMinute) ||
+    next.apiRequestsPerMinute < 20 ||
+    next.apiRequestsPerMinute > 1000
+  ) {
+    throw new RequestValidationError('apiRequestsPerMinute must be in [20..1000].');
+  }
+
+  return next;
+}
+
+export async function getRuntimeAppConfig(): Promise<PennyVaultRuntimeConfig> {
+  const now = Date.now();
+  if (cachedServerConfig && cachedServerConfig.expiresAtMs > now) {
+    return cachedServerConfig.value;
+  }
+
+  const env = loadServerEnvironment();
+  const baseDefault: PennyVaultRuntimeConfig = {
+    ...DEFAULT_APP_CONFIG,
+    environmentMode: env.environmentMode,
+    sandboxOnly: true,
+    liveVerificationKillSwitch: true,
+    rewardIssuanceKillSwitch: true,
+  };
+
+  try {
+    const snap = await getFirebaseAdminFirestore()
+      .collection('appConfig')
+      .doc('public')
+      .get();
+
+    if (!snap.exists) {
+      cachedServerConfig = { value: baseDefault, expiresAtMs: now + CONFIG_TTL_MS };
+      return baseDefault;
+    }
+
+    const data = snap.data() as Record<string, unknown>;
+    const merged: PennyVaultRuntimeConfig = {
+      ...baseDefault,
+      maxBalanceCents: Number(data.maxBalanceCents ?? baseDefault.maxBalanceCents),
+      minBalanceCents: Number(data.minBalanceCents ?? baseDefault.minBalanceCents),
+      tier1RatePercent: Number(data.tier1RatePercent ?? baseDefault.tier1RatePercent),
+      tier2RatePercent: Number(data.tier2RatePercent ?? baseDefault.tier2RatePercent),
+      tier3RatePercent: Number(data.tier3RatePercent ?? baseDefault.tier3RatePercent),
+      pointsPerDollar: 100,
+      maxCardsPerSubmission: Number(
+        data.maxCardsPerSubmission ?? baseDefault.maxCardsPerSubmission
+      ),
+      dailySubmissionLimit: Number(
+        data.dailySubmissionLimit ?? baseDefault.dailySubmissionLimit
+      ),
+      submissionCooldownSeconds: Number(
+        data.submissionCooldownSeconds ?? baseDefault.submissionCooldownSeconds
+      ),
+      bulkHourlyLimit: Number(data.bulkHourlyLimit ?? baseDefault.bulkHourlyLimit),
+      supportDailyLimit: Number(data.supportDailyLimit ?? baseDefault.supportDailyLimit),
+      supportCooldownSeconds: Number(
+        data.supportCooldownSeconds ?? baseDefault.supportCooldownSeconds
+      ),
+      apiRequestsPerMinute: Number(
+        data.apiRequestsPerMinute ?? baseDefault.apiRequestsPerMinute
+      ),
+      currentPolicyVersion: String(
+        data.currentPolicyVersion ?? baseDefault.currentPolicyVersion
+      ),
+      sandboxOnly: true,
+      environmentMode: VALIDATION_LIMITS.ENVIRONMENT_MODES.includes(
+        data.environmentMode as EnvironmentMode
+      )
+        ? (data.environmentMode as EnvironmentMode)
+        : baseDefault.environmentMode,
+      maintenanceMode: Boolean(data.maintenanceMode ?? baseDefault.maintenanceMode),
+      submissionsSuspended: Boolean(
+        data.submissionsSuspended ?? baseDefault.submissionsSuspended
+      ),
+      liveVerificationKillSwitch: true,
+      rewardIssuanceKillSwitch: true,
+    };
+
+    cachedServerConfig = { value: merged, expiresAtMs: now + CONFIG_TTL_MS };
+    return merged;
+  } catch (error) {
+    if (!isIamPermissionDeniedError(error)) {
+      console.warn('getRuntimeAppConfig fallback to defaults:', error);
+    }
+    return baseDefault;
+  }
+}
+
+export async function updateRuntimeAppConfig(params: {
+  patch: Partial<PennyVaultRuntimeConfig>;
+  actorUid: string;
+  requestId: string;
+}): Promise<PennyVaultRuntimeConfig> {
+  const current = await getRuntimeAppConfig();
+  const next = validateAndApplyConfigPatch(current, params.patch);
 
   const db = getFirebaseAdminFirestore();
   const auditRef = db.collection('securityAudits').doc();
@@ -171,8 +248,8 @@ export async function updateRuntimeAppConfig(params: {
       environmentMode: next.environmentMode,
       maintenanceMode: next.maintenanceMode,
       submissionsSuspended: next.submissionsSuspended,
-      liveVerificationKillSwitch: next.liveVerificationKillSwitch,
-      rewardIssuanceKillSwitch: next.rewardIssuanceKillSwitch,
+      liveVerificationKillSwitch: true,
+      rewardIssuanceKillSwitch: true,
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }

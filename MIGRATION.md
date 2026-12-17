@@ -1,23 +1,31 @@
 # Migration & Deployment Upgrade Notes (`MIGRATION.md`)
 
-## 1. Upgrading from Phase 2 to Phase 3
-### Schema Additions (Backward-Compatible)
-- **`/users/{uid}`**: Adds `reservedPoints`, `redeemedPoints`, `reversedPoints`, and `fractionalRemainderHundredths` (default `0`). Existing Phase 2 user documents without these fields are normalized to `0` by `mapUserProfile`, `mapFirestoreUser`, and `normalizeUserBalances`.
-- **`/submissions/{id}`**: Adds `lifecycleState` (mapped cleanly from legacy `status` when absent), `environment`, `idempotencyKey`, `acquiredCardCount`, `acquiredCardIndices`, `pendingPointsReserved`, `exactPointsHundredths`, `fractionalRemainderHundredths`, and per-card `category`.
-- **New Collections**: `/ledgerEntries`, `/transactionStateHistory`, `/rateLimits`, `/idempotencyKeys`.
+## 1. Upgrading to Phase 3.5
+### Schema & Security Additions (Backward-Compatible)
+- **`/admins/{uid}`**: Adds `active`, `disabled`, and `revoked` metadata flags. `/admins/{uid}` **never** grants administrator privileges on its own; custom claims (`admin: true`, `pvRole`) + `email_verified === true` are mandatory. Run `scripts/provision-admin.ts --grant` for any legacy registry-only administrator so custom claims are synchronized.
+- **`/duplicateRegistry/{registryKey}` (New)**: Server-only deterministic SHA-256 lock documents (`dup_${environment}_${sha256_24}`) populated automatically for new submissions and backfilled safely for historical active/issued submissions by `scripts/migrate-phase35.ts`.
+- **`/idempotencyKeys/{key}`**: Adds `environment` and canonical SHA-256 `payloadHash`.
+- **Composite Indexes**: Adds `(userId ASC, acceptedAt DESC)` on `/policyAcceptances`.
 
-## 2. Deployment Order
+## 2. Phase 3.5 Safe Migration CLI (`/scripts/migrate-phase35.ts`)
+Dry-run is enabled by default and production requires an explicit `--allow-production` flag:
+```bash
+# Dry-run inspection (safe; writes nothing)
+npm run migrate:phase35
+
+# Apply idempotent backfills (normalized user balances, appConfig kill switches, /duplicateRegistry locks)
+npx tsx scripts/migrate-phase35.ts --execute
+```
+
+## 3. Deployment Order
 1. Deploy updated Firestore Security Rules and Composite Indexes:
    ```bash
-   npx eslint firestore.rules
+   npm run lint:rules
    firebase deploy --only firestore:rules,firestore:indexes
    ```
-2. Build production frontend assets:
+2. Build production frontend and compiled server bundles:
    ```bash
-   npm run build
+   npm run build && npm run build:server
    ```
-3. Build and deploy the Cloud Run container (or Firebase Cloud Functions) with ADC IAM permissions enabled for the target project (`project-90e9551b-d29a-4e8d-b86`).
-4. Run `scripts/provision-admin.ts --grant` from a trusted owner environment to assign `super_admin` custom claims and `/admins/{uid}`.
-
-## 3. Reconciling Legacy Phase 2 Submissions
-Legacy Phase 2 submissions (`status: 'pending'` or `'approved'` created before `/api/v1`) remain readable in `/dashboard` and `/admin`. When an administrator transitions a legacy submission through `/api/v1/admin/submissions/:id/transition`, `vaultEngine.ts` normalizes `pendingPointsReserved` and writes a clean Phase 3 audit + ledger entry.
+3. Build and deploy the Cloud Run multi-stage container (`node dist-server/server.js`) with ADC IAM permissions (`roles/datastore.user`, `roles/firebaseauth.admin`).
+4. Execute `npx tsx scripts/migrate-phase35.ts --execute` and verify `scripts/provision-admin.ts --inspect --uid <UID>` confirms custom claims match `/admins/{uid}` (and have affected admins refresh tokens via re-login / `getIdToken(true)`).

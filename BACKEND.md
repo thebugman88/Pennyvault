@@ -1,46 +1,48 @@
 # Backend API Gateway (`server.ts` & `/server/*`)
 
 ## 1. Architecture Summary
-PennyVault's trusted backend runs as a modular **Node.js 22 + Express + TypeScript** server (`server.ts`) designed for Google Cloud Run (via `Dockerfile`) or local unified full-stack serving on port `3000`.
-- **Development Mode (`NODE_ENV !== 'production'`)**: Express handles `/api/v1/*` routes first, isolates unknown `/api/*` requests with structured JSON `404`, and mounts Vite's `middlewareMode: true` for the React SPA.
-- **Production Mode (`NODE_ENV === 'production'`)**: Runs directly via `node server.ts` (Node 22 native TypeScript type stripping), serving `/api/v1/*` and compiled static `dist/` assets with clean SPA fallback routing.
+PennyVault's trusted backend runs as a modular **Node.js 22 + Express + TypeScript** server (`server.ts`) designed for Google Cloud Run (via multi-stage non-root `Dockerfile`) or local unified full-stack serving on port `3000`.
+- **Development Mode (`NODE_ENV !== 'production'`)**: Runs via `tsx server.ts`, handles `/api/v1/*` routes first, isolates unknown `/api/*` requests with structured JSON `404`, and mounts Vite's `middlewareMode: true` for the React SPA.
+- **Production Mode (`NODE_ENV === 'production'`)**: Compiled cleanly via `npm run build:server` (`tsconfig.server.json`) into `dist-server/server.js` and started with `node dist-server/server.js` (`npm start`), serving `/api/v1/*` and compiled static `dist/` assets with graceful `SIGTERM`/`SIGINT` shutdown.
 
 ## 2. Backend Module Layout
 ```text
 server/
 ├── adapters/
-│   ├── firestoreVaultAdapter.ts  # Firebase Admin SDK Firestore transactional adapter
-│   └── inMemoryVaultAdapter.ts   # Mutex-serialized in-memory adapter for unit/HTTP tests
+│   ├── firestoreVaultAdapter.ts  # Firebase Admin SDK Firestore transactional adapter (with duplicateRegistry locks)
+│   └── inMemoryVaultAdapter.ts   # Mutex-serialized in-memory adapter with atomic rollback snapshots
 ├── config/
-│   ├── env.ts                    # Environment loader + firebase-applet-config.json fallback
-│   ├── firebaseAdmin.ts          # Singleton ADC initializeApp + named Firestore DB instance
-│   └── rbac.ts                   # 6-role RBAC permission matrix + member defaults
+│   ├── env.ts                    # Environment loader (CORS_ALLOWED_ORIGINS, TRUST_PROXY, APP_CHECK_ENFORCEMENT, revocation flag)
+│   ├── firebaseAdmin.ts          # Singleton ADC initializeApp + read/write/index/auth diagnostics probes
+│   └── rbac.ts                   # 6-role RBAC matrix + strict custom-claims allowlist validation
 ├── middleware/
-│   ├── auth.ts                   # Bearer ID token verification + RBAC permission enforcement
-│   ├── errorHandler.ts           # Maps domain & IAM PERMISSION_DENIED errors to structured JSON
-│   ├── rateLimit.ts              # Fast in-memory edge burst rate limiter
+│   ├── appCheck.ts               # Optional / enforced Firebase App Check X-Firebase-AppCheck guard
+│   ├── auth.ts                   # Strict Bearer ID token + revocation check + restriction-only /admins check
+│   ├── errorHandler.ts           # Maps domain, conflict, validation & IAM PERMISSION_DENIED errors to JSON
+│   ├── rateLimit.ts              # Proxy-safe bounded in-memory edge burst rate limiter
 │   └── requestContext.ts         # UUID requestId, security headers, CORS, timeout, redacted logs
 ├── routes/v1/
-│   ├── index.ts                  # /api/v1 router + general rate limiting
-│   ├── healthRoutes.ts           # /health & /config
-│   ├── authRoutes.ts             # POST /auth/session
-│   ├── submissionRoutes.ts       # GET/POST /submissions, POST /:id/cancel, GET /:id/history
-│   ├── ledgerRoutes.ts           # GET /merchants, GET /ledger/me, POST /support
-│   └── adminRoutes.ts            # GET /admin/overview, transition, ledger/adjust, config, audits, rate-limits, integrations
+│   ├── index.ts                  # /api/v1 router + App Check + general rate limiting
+│   ├── healthRoutes.ts           # Public safe /health & /config
+│   ├── authRoutes.ts             # POST /auth/session (revocation checked)
+│   ├── submissionRoutes.ts       # Cursor-paginated GET /submissions, POST /submissions, /:id/cancel, /:id/history
+│   ├── ledgerRoutes.ts           # GET /merchants, cursor-paginated GET /ledger/me, POST /support
+│   └── adminRoutes.ts            # GET /admin/diagnostics, /overview, transition, ledger/adjust, config, audits, rate-limits, integrations
 ├── services/
-│   ├── appConfigService.ts       # Runtime appConfig loader/updater with kill switches
-│   ├── healthService.ts          # Firebase Admin Auth + Firestore IAM connectivity probe
+│   ├── appConfigService.ts       # Runtime appConfig loader/validator with locked Phase 3.5 kill switches
+│   ├── duplicateRegistryService.ts # Deterministic SHA-256 lock keys + Phase 4 keyed HMAC fingerprinting helper
+│   ├── healthService.ts          # Public safe health vs privileged diagnostics probe builder
 │   ├── integrationService.ts     # Phase 4 merchant/fulfillment readiness descriptors
-│   ├── ledgerService.ts          # Pure integer ledger math & invariant enforcement
+│   ├── ledgerService.ts          # Pure integer ledger math, reservation/redemption & invariant enforcement
 │   ├── rateLimitService.ts       # Rolling window + cooldown evaluator
 │   ├── transactionStateMachine.ts # 14-state lifecycle transition validation
-│   └── vaultEngine.ts            # Authoritative read-before-write transactional orchestrator
+│   └── vaultEngine.ts            # Read-before-write atomic transaction orchestrator + canonical payloadHash
 └── validators/
     └── submissionValidator.ts    # Full per-card bulk validation + PAN/duplicate rejection
 ```
 
 ## 3. Security Controls Enforced
-1. **Authentication (`verifyIdToken`)**: Every protected endpoint verifies the Firebase ID token from `Authorization: Bearer <token>` and requires `email_verified === true` on mutating/privileged endpoints.
-2. **CORS & Security Headers**: Restrictive `CORS_ALLOWED_ORIGINS` handling (same-origin allowed in dev/preview), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Cross-Origin-Opener-Policy: same-origin-allow-popups` (preserving Google Sign-In popups).
-3. **Request Timeouts & Redacted Logs**: Enforces `API_REQUEST_TIMEOUT_MS` (`15000ms` default) and strips emails/tokens/card fields from structured stdout JSON request logs.
-4. **IAM Restriction Awareness**: If running inside a Starter Tier preview container without GCP IAM permissions for `firebase-admin` Firestore reads/writes, `apiErrorHandler` cleanly reports `503 IAM_RESTRICTED` with `X-Request-Id` instead of fabricating success or leaking stack traces.
+1. **Custom Claims Only RBAC (`verifyIdTokenStrict`)**: Every protected endpoint verifies the Firebase ID token from `Authorization: Bearer <token>`, checks revocation on sensitive endpoints (`POST /api/v1/auth/session`, `/api/v1/admin/*`), validates `pvRole` against the 6-role allowlist, and checks `/admins/{uid}` strictly as restriction metadata.
+2. **CORS, Proxy Trust & Security Headers**: Binds Express `trust proxy` explicitly from `TRUST_PROXY`, enforces restrictive `CORS_ALLOWED_ORIGINS` (including `X-Firebase-AppCheck`), sets `nosniff`, `SAMEORIGIN`, `Referrer-Policy`, and `COOP: same-origin-allow-popups`.
+3. **Request Timeouts & Redacted Logs**: Enforces `API_REQUEST_TIMEOUT_MS` (`15000ms` default) and strips emails/tokens/card fields from structured stdout JSON logs.
+4. **IAM Restriction Awareness**: If running inside a Starter Tier preview container without GCP IAM permissions for `firebase-admin` Firestore reads/writes, `apiErrorHandler` reports `503 IAM_RESTRICTED` with `X-Request-Id` instead of fabricating success.

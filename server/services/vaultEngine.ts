@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { DEFAULT_APP_CONFIG, type PennyVaultRuntimeConfig } from '../../src/lib/appConfig.ts';
 import { calculateRecovery } from '../../src/lib/pennyMath.ts';
 import type {
@@ -6,6 +7,7 @@ import type {
   UserRole,
 } from '../../src/lib/validationConstants.ts';
 import type {
+  DuplicateRegistryRecord,
   LedgerEntryRecord,
   PointTransaction,
   SecurityAuditRecord,
@@ -17,6 +19,10 @@ import {
   validateBulkSubmissionInput,
   type ValidatedSubmissionPayload,
 } from '../validators/submissionValidator.ts';
+import {
+  buildDuplicateRegistryKey,
+  canReuseDuplicateRecord,
+} from './duplicateRegistryService.ts';
 import {
   computeLedgerMutation,
   LedgerInvariantError,
@@ -40,6 +46,8 @@ export interface IdempotencyRecord {
   userId: string;
   operation: string;
   resourceId: string;
+  payloadHash?: string;
+  environment?: EnvironmentMode;
   responsePayload: Record<string, unknown>;
   createdAtMs: number;
 }
@@ -50,6 +58,8 @@ export interface VaultTxContext {
   upsertUser(uid: string, user: UserProfile): Promise<void>;
   getSubmission(id: string): Promise<TradeInSubmission | null>;
   saveSubmission(submission: TradeInSubmission): Promise<void>;
+  getDuplicateRecord(registryId: string): Promise<DuplicateRegistryRecord | null>;
+  saveDuplicateRecord(record: DuplicateRegistryRecord): Promise<void>;
   getRateLimit(key: string): Promise<RateLimitCounterState | null>;
   saveRateLimit(
     key: string,
@@ -103,6 +113,28 @@ export class ServiceUnavailableError extends Error {
   }
 }
 
+function stableSortValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => stableSortValue(item));
+  }
+  if (value && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) {
+        sorted[key] = stableSortValue(entry);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function computeCanonicalPayloadHash(payload: unknown): string {
+  const canonicalJson = JSON.stringify(stableSortValue(payload));
+  return crypto.createHash('sha256').update(canonicalJson).digest('hex');
+}
+
 export async function createAuthoritativeSubmission(params: {
   runner: VaultTransactionRunner;
   config?: PennyVaultRuntimeConfig;
@@ -141,13 +173,31 @@ export async function createAuthoritativeSubmission(params: {
   });
 
   const scopedIdempotencyKey = validated.idempotencyKey
-    ? `sub_${params.caller.uid}_${validated.idempotencyKey}`
+    ? `sub_${params.environment}_${params.caller.uid}_${validated.idempotencyKey}`
     : undefined;
 
+  const requestPayloadHash = computeCanonicalPayloadHash({
+    environment: params.environment,
+    mode: validated.mode,
+    cards: validated.cards,
+  });
+
+  const cardLocks = validated.cards.map((card) => ({
+    card,
+    ...buildDuplicateRegistryKey(params.environment, card.testLabel),
+  }));
+
   return params.runner.run(async (tx) => {
+    // 1. Check idempotency key & payload hash consistency first
     if (scopedIdempotencyKey) {
       const existingIdemp = await tx.getIdempotency(scopedIdempotencyKey);
       if (existingIdemp) {
+        if (existingIdemp.payloadHash && existingIdemp.payloadHash !== requestPayloadHash) {
+          throw new ConflictError(
+            'Idempotency key was previously used with a different submission payload.',
+            'IDEMPOTENCY_KEY_CONFLICT'
+          );
+        }
         const existingSub = await tx.getSubmission(existingIdemp.resourceId);
         if (existingSub) {
           return {
@@ -159,17 +209,28 @@ export async function createAuthoritativeSubmission(params: {
       }
     }
 
-    // 1. Read all rate-limit & user documents BEFORE any writes (Firestore transaction contract)
+    // 2. Read ALL rate-limit, user, and duplicateRegistry documents BEFORE any writes
     const dailyKey = `submission_create:${params.caller.uid}`;
     const dailyPolicy = getRateLimitPolicy('submission_create', cfg);
     const bulkKey = `bulk_submission:${params.caller.uid}`;
     const bulkPolicy = getRateLimitPolicy('bulk_submission', cfg);
 
-    const [currentDaily, currentBulk, existingUser] = await Promise.all([
+    const [currentDaily, currentBulk, existingUser, existingDuplicateDocs] = await Promise.all([
       tx.getRateLimit(dailyKey),
       validated.mode === 'bulk' ? tx.getRateLimit(bulkKey) : Promise.resolve(null),
       tx.getUser(params.caller.uid),
+      Promise.all(cardLocks.map((lock) => tx.getDuplicateRecord(lock.registryId))),
     ]);
+
+    for (let i = 0; i < existingDuplicateDocs.length; i += 1) {
+      const dup = existingDuplicateDocs[i];
+      if (!canReuseDuplicateRecord(dup)) {
+        throw new ConflictError(
+          `Synthetic card identifier "${cardLocks[i].card.testLabel}" is already locked by another ${dup?.status ?? 'active'} submission.`,
+          'DUPLICATE_SYNTHETIC_CARD'
+        );
+      }
+    }
 
     const dailyEval = evaluateRateLimitWindow({
       currentState: currentDaily,
@@ -209,7 +270,7 @@ export async function createAuthoritativeSubmission(params: {
       }
     }
 
-    // 2. Initialize or update user profile
+    // 3. Initialize or update user profile
     const baseUser: UserProfile = existingUser ?? {
       uid: params.caller.uid,
       displayName: params.caller.displayName || 'PennyVault Member',
@@ -229,7 +290,7 @@ export async function createAuthoritativeSubmission(params: {
       updatedAtMs: tx.nowMs,
     };
 
-    // 3. Authoritative financial calculation (estimate for pending display, remainder NOT consumed until reward_issued)
+    // 4. Authoritative financial calculation (fractional remainder NOT consumed until reward_issued)
     const breakdown = calculateRecovery(
       validated.cards.map((c) => c.balanceCents),
       {
@@ -269,7 +330,7 @@ export async function createAuthoritativeSubmission(params: {
       updatedAtMs: tx.nowMs,
     };
 
-    // 4. Ledger entry for pending reward obligation
+    // 5. Ledger entry for pending reward obligation
     const ledgerOutcome = computeLedgerMutation(baseUser, {
       entryType: 'pending_reward',
       userId: params.caller.uid,
@@ -302,6 +363,22 @@ export async function createAuthoritativeSubmission(params: {
     await tx.saveSubmission(submission);
     await tx.upsertUser(params.caller.uid, updatedUser);
     await tx.createLedgerEntry(ledgerOutcome.ledgerEntry);
+
+    for (const lock of cardLocks) {
+      await tx.saveDuplicateRecord({
+        id: lock.registryId,
+        environment: params.environment,
+        cardFingerprint: lock.cardFingerprint,
+        testLabelNormalized: lock.testLabelNormalized,
+        merchant: lock.card.merchant,
+        submissionId,
+        userId: params.caller.uid,
+        status: 'active',
+        createdAtMs: tx.nowMs,
+        updatedAtMs: tx.nowMs,
+      });
+    }
+
     await tx.createStateHistory(
       buildStateTransitionAudit({
         submissionId,
@@ -332,6 +409,8 @@ export async function createAuthoritativeSubmission(params: {
         userId: params.caller.uid,
         operation: 'submission_create',
         resourceId: submissionId,
+        payloadHash: requestPayloadHash,
+        environment: params.environment,
         responsePayload: { submissionId },
         createdAtMs: tx.nowMs,
       });
@@ -371,14 +450,31 @@ export async function transitionAuthoritativeSubmission(params: {
     throw new LedgerInvariantError('Lifecycle state transitions require a non-empty audit reason.');
   }
 
+  const normalizedIndices = Array.isArray(params.acquiredCardIndices)
+    ? Array.from(new Set(params.acquiredCardIndices)).sort((a, b) => a - b)
+    : undefined;
+
+  const requestPayloadHash = computeCanonicalPayloadHash({
+    environment: params.environment,
+    submissionId: params.submissionId,
+    targetState: params.targetState,
+    acquiredCardIndices: normalizedIndices ?? null,
+  });
+
   return params.runner.run(async (tx) => {
     const idempKey = params.idempotencyKey
-      ? `tx_${params.submissionId}_${params.targetState}_${params.idempotencyKey}`
+      ? `tx_${params.environment}_${params.submissionId}_${params.targetState}_${params.idempotencyKey}`
       : undefined;
 
     if (idempKey) {
       const prior = await tx.getIdempotency(idempKey);
       if (prior) {
+        if (prior.payloadHash && prior.payloadHash !== requestPayloadHash) {
+          throw new ConflictError(
+            'Idempotency key was previously used with different transition parameters.',
+            'IDEMPOTENCY_KEY_CONFLICT'
+          );
+        }
         const currentSub = await tx.getSubmission(params.submissionId);
         if (currentSub) {
           return {
@@ -389,6 +485,7 @@ export async function transitionAuthoritativeSubmission(params: {
       }
     }
 
+    // 1. Read submission, owning user, AND duplicate locks BEFORE any writes
     const submission = await tx.getSubmission(params.submissionId);
     if (!submission) {
       throw new NotFoundError(`Submission "${params.submissionId}" was not found.`);
@@ -405,7 +502,20 @@ export async function transitionAuthoritativeSubmission(params: {
     // Enforce transition matrix
     assertValidStateTransition(currentState, params.targetState);
 
-    const user = await tx.getUser(submission.userId);
+    const cardLockKeys = submission.cards.map((card, idx) => ({
+      idx,
+      card,
+      ...buildDuplicateRegistryKey(
+        submission.environment ?? params.environment,
+        card.testLabel
+      ),
+    }));
+
+    const [user, existingLocks] = await Promise.all([
+      tx.getUser(submission.userId),
+      Promise.all(cardLockKeys.map((k) => tx.getDuplicateRecord(k.registryId))),
+    ]);
+
     if (!user) {
       throw new NotFoundError(`Owning user profile "${submission.userId}" was not found.`);
     }
@@ -639,6 +749,36 @@ export async function transitionAuthoritativeSubmission(params: {
       }
     }
 
+    // Update duplicateRegistry locks when cards are rejected/cancelled/reversed/partially acquired/issued
+    const acquiredSet = new Set(effectiveAcquiredIndices);
+    for (let i = 0; i < cardLockKeys.length; i += 1) {
+      const existingLock = existingLocks[i];
+      if (existingLock && existingLock.submissionId !== submission.id) {
+        continue;
+      }
+      const keyInfo = cardLockKeys[i];
+      let nextDupStatus: DuplicateRegistryRecord['status'] | null = null;
+      if (
+        params.targetState === 'rejected' ||
+        params.targetState === 'cancelled' ||
+        params.targetState === 'reversed'
+      ) {
+        nextDupStatus = 'released';
+      } else if (params.targetState === 'acquired') {
+        nextDupStatus = acquiredSet.has(keyInfo.idx) ? 'active' : 'released';
+      } else if (params.targetState === 'reward_issued') {
+        nextDupStatus = acquiredSet.has(keyInfo.idx) ? 'issued' : 'released';
+      }
+
+      if (nextDupStatus && existingLock) {
+        await tx.saveDuplicateRecord({
+          ...existingLock,
+          status: nextDupStatus,
+          updatedAtMs: tx.nowMs,
+        });
+      }
+    }
+
     const updatedSubmission: TradeInSubmission = {
       ...submission,
       status: mapLifecycleToSummaryStatus(params.targetState),
@@ -696,6 +836,8 @@ export async function transitionAuthoritativeSubmission(params: {
         userId: params.actor.uid,
         operation: 'lifecycle_transition',
         resourceId: submission.id,
+        payloadHash: requestPayloadHash,
+        environment: params.environment,
         responsePayload: {
           submissionId: submission.id,
           lifecycleState: params.targetState,

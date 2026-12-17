@@ -193,6 +193,76 @@ export function computeLedgerMutation(
   };
 }
 
+export function computeRewardReservationMutation(
+  currentRaw: Partial<UserBalanceSnapshot>,
+  params: {
+    userId: string;
+    pointsToReserve: number;
+    environment: EnvironmentMode;
+    idempotencyKey: string;
+    actorUid: string;
+    reason: string;
+    nowMs?: number;
+  }
+): ComputedLedgerOutcome {
+  if (!Number.isInteger(params.pointsToReserve) || params.pointsToReserve <= 0) {
+    throw new LedgerInvariantError('pointsToReserve must be a positive integer.');
+  }
+  return computeLedgerMutation(currentRaw, {
+    entryType: 'reward_reservation',
+    userId: params.userId,
+    pointsDelta: -params.pointsToReserve,
+    pendingDelta: 0,
+    reservedDelta: params.pointsToReserve,
+    redeemedDelta: 0,
+    reversedDelta: 0,
+    remainderHundredthsDelta: 0,
+    recoveredCentsDelta: 0,
+    submissionsCountDelta: 0,
+    isSyntheticTest: true,
+    environment: params.environment,
+    idempotencyKey: params.idempotencyKey,
+    actorUid: params.actorUid,
+    reason: params.reason,
+    nowMs: params.nowMs,
+  });
+}
+
+export function computeRewardRedemptionMutation(
+  currentRaw: Partial<UserBalanceSnapshot>,
+  params: {
+    userId: string;
+    pointsToRedeem: number;
+    environment: EnvironmentMode;
+    idempotencyKey: string;
+    actorUid: string;
+    reason: string;
+    nowMs?: number;
+  }
+): ComputedLedgerOutcome {
+  if (!Number.isInteger(params.pointsToRedeem) || params.pointsToRedeem <= 0) {
+    throw new LedgerInvariantError('pointsToRedeem must be a positive integer.');
+  }
+  return computeLedgerMutation(currentRaw, {
+    entryType: 'reward_redemption',
+    userId: params.userId,
+    pointsDelta: 0,
+    pendingDelta: 0,
+    reservedDelta: -params.pointsToRedeem,
+    redeemedDelta: params.pointsToRedeem,
+    reversedDelta: 0,
+    remainderHundredthsDelta: 0,
+    recoveredCentsDelta: 0,
+    submissionsCountDelta: 0,
+    isSyntheticTest: true,
+    environment: params.environment,
+    idempotencyKey: params.idempotencyKey,
+    actorUid: params.actorUid,
+    reason: params.reason,
+    nowMs: params.nowMs,
+  });
+}
+
 export function reconcileLedgerEntries(
   entries: Array<{
     pointsDelta: number;

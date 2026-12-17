@@ -159,3 +159,51 @@ test('Cross-user PII reads are blocked while owner and admin reads succeed', asy
   await assertSucceeds(getDoc(doc(admin.firestore(), 'users', 'user_a')));
   await assertSucceeds(getDoc(doc(admin.firestore(), 'ledgerEntries', 'led_a')));
 });
+
+test('Phase 3.5: /admins doc alone never grants admin privileges and revoked /admins doc blocks claims', async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'users', 'target_u'), {
+      uid: 'target_u',
+      email: 'target@example.com',
+    });
+    await setDoc(doc(context.firestore(), 'admins', 'user_spoof'), {
+      uid: 'user_spoof',
+      active: true,
+      role: 'super_admin',
+    });
+    await setDoc(doc(context.firestore(), 'admins', 'revoked_admin'), {
+      uid: 'revoked_admin',
+      active: false,
+      revoked: true,
+      role: 'admin',
+    });
+    await setDoc(doc(context.firestore(), 'duplicateRegistry', 'dup_sandbox_1'), {
+      id: 'dup_sandbox_1',
+      status: 'active',
+    });
+  });
+
+  // Has /admins doc without custom claims -> DENIED
+  const spoofUser = testEnv.authenticatedContext('user_spoof', {
+    email: 'spoof@example.com',
+    email_verified: true,
+  });
+  await assertFails(getDoc(doc(spoofUser.firestore(), 'users', 'target_u')));
+
+  // Has custom claim but /admins doc has revoked: true -> DENIED
+  const revokedAdmin = testEnv.authenticatedContext('revoked_admin', {
+    email: 'revoked@example.com',
+    email_verified: true,
+    admin: true,
+    pvRole: 'admin',
+  });
+  await assertFails(getDoc(doc(revokedAdmin.firestore(), 'users', 'target_u')));
+
+  // Duplicate registry locked for all client SDK contexts
+  await assertFails(getDoc(doc(spoofUser.firestore(), 'duplicateRegistry', 'dup_sandbox_1')));
+  await assertFails(
+    setDoc(doc(spoofUser.firestore(), 'duplicateRegistry', 'dup_sandbox_2'), {
+      id: 'dup_sandbox_2',
+    })
+  );
+});

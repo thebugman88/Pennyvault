@@ -1,6 +1,12 @@
 node_modules
 dist
+dist-server
+coverage
 .git
 .env
+.env.*
+!.env.example
 *.log
 .aistudio
+*.test.ts
+tests

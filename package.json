@@ -1,47 +1,49 @@
 {
-  "name": "react-example",
+  "name": "pennyvault",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.3.5-sandbox.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
     "preview": "NODE_ENV=production tsx server.ts",
-    "start": "node server.ts",
-    "clean": "rm -rf dist server.js",
+    "start": "node dist-server/server.js",
+    "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test": "tsx --test src/lib/pennyMath.test.ts src/lib/appConfig.test.ts server/validators/submissionValidator.test.ts server/services/vaultEngine.test.ts firestore.rules.test.ts",
+    "migrate:phase35": "tsx scripts/migrate-phase35.ts",
+    "test": "tsx --test src/lib/pennyMath.test.ts src/lib/appConfig.test.ts server/validators/submissionValidator.test.ts server/middleware/auth.test.ts server/services/vaultEngine.test.ts firestore.rules.test.ts",
     "test:emulator": "firebase emulators:exec --only firestore 'npx tsx --test tests/firestore.emulator.test.ts'"
   },
   "dependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
-    "@firebase/rules-unit-testing": "^6.0.0",
     "@google/genai": "^2.4.0",
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/cors": "^2.8.19",
-    "@vitejs/plugin-react": "^6.1.1",
     "cors": "^2.8.6",
     "dotenv": "^17.2.3",
-    "eslint": "^10.17.0",
     "express": "^4.21.2",
     "firebase": "^13.5.1",
     "firebase-admin": "^14.6.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "vite": "^8.3.0"
+    "react-dom": "^19.0.1"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
+    "eslint": "^10.17.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "vite": "^8.3.0"
   }
 }

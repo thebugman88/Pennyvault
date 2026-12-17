@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Check,
   Database,
+  Lock,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import {
   adminAdjustLedgerApi,
+  adminFetchDiagnosticsApi,
   adminFetchOverviewApi,
   adminTransitionSubmissionApi,
   adminUpdateConfigApi,
@@ -29,6 +31,7 @@ import { adminFetchPlatformData } from '../lib/firestoreService';
 import { centsToDollarsString } from '../lib/pennyMath';
 import { TransactionLifecycleState } from '../lib/validationConstants';
 import {
+  BackendDiagnosticsReport,
   BackendHealthStatus,
   LedgerEntryRecord,
   PlatformStats,
@@ -43,55 +46,61 @@ type AdminTab = 'queue' | 'users' | 'security' | 'config';
 const NEXT_ACTIONS_BY_STATE: Partial<
   Record<
     TransactionLifecycleState,
-    Array<{ target: TransactionLifecycleState; label: string; tone: 'emerald' | 'copper' | 'red' }>
+    Array<{ target: TransactionLifecycleState; label: string; tone: 'emerald' | 'copper' | 'red'; requiredPerm: string }>
   >
 > = {
   submitted: [
-    { target: 'pending_verification', label: 'Start Verification', tone: 'copper' },
-    { target: 'rejected', label: 'Reject', tone: 'red' },
+    { target: 'pending_verification', label: 'Start Verification', tone: 'copper', requiredPerm: 'submissions:transition' },
+    { target: 'rejected', label: 'Reject', tone: 'red', requiredPerm: 'submissions:transition' },
   ],
   pending_verification: [
-    { target: 'balance_verified', label: 'Verify Balance', tone: 'copper' },
-    { target: 'acquired', label: 'Acquire & Verify', tone: 'emerald' },
-    { target: 'flagged_for_fraud', label: 'Flag Fraud', tone: 'red' },
-    { target: 'rejected', label: 'Reject', tone: 'red' },
+    { target: 'balance_verified', label: 'Verify Balance', tone: 'copper', requiredPerm: 'submissions:transition' },
+    { target: 'acquired', label: 'Acquire & Verify', tone: 'emerald', requiredPerm: 'submissions:transition' },
+    { target: 'flagged_for_fraud', label: 'Flag Fraud', tone: 'red', requiredPerm: 'submissions:fraud_flag' },
+    { target: 'rejected', label: 'Reject', tone: 'red', requiredPerm: 'submissions:transition' },
   ],
   balance_verified: [
-    { target: 'acquired', label: 'Acquire Cards', tone: 'emerald' },
-    { target: 'flagged_for_fraud', label: 'Flag Fraud', tone: 'red' },
-    { target: 'rejected', label: 'Reject', tone: 'red' },
+    { target: 'acquired', label: 'Acquire Cards', tone: 'emerald', requiredPerm: 'submissions:transition' },
+    { target: 'flagged_for_fraud', label: 'Flag Fraud', tone: 'red', requiredPerm: 'submissions:fraud_flag' },
+    { target: 'rejected', label: 'Reject', tone: 'red', requiredPerm: 'submissions:transition' },
   ],
   pending_acquisition: [
-    { target: 'acquired', label: 'Confirm Acquisition', tone: 'emerald' },
-    { target: 'rejected', label: 'Reject', tone: 'red' },
+    { target: 'acquired', label: 'Confirm Acquisition', tone: 'emerald', requiredPerm: 'submissions:transition' },
+    { target: 'rejected', label: 'Reject', tone: 'red', requiredPerm: 'submissions:transition' },
   ],
   acquired: [
-    { target: 'reward_issued', label: 'Issue Reward', tone: 'emerald' },
-    { target: 'pending_liquidation', label: 'Queue Liquidation', tone: 'copper' },
-    { target: 'disputed', label: 'Mark Disputed', tone: 'red' },
+    { target: 'reward_issued', label: 'Issue Reward', tone: 'emerald', requiredPerm: 'submissions:transition' },
+    { target: 'pending_liquidation', label: 'Queue Liquidation', tone: 'copper', requiredPerm: 'submissions:transition' },
+    { target: 'disputed', label: 'Mark Disputed', tone: 'red', requiredPerm: 'disputes:resolve' },
   ],
   pending_liquidation: [
-    { target: 'liquidated', label: 'Mark Liquidated', tone: 'copper' },
-    { target: 'reward_issued', label: 'Issue Reward', tone: 'emerald' },
-    { target: 'disputed', label: 'Mark Disputed', tone: 'red' },
+    { target: 'liquidated', label: 'Mark Liquidated', tone: 'copper', requiredPerm: 'submissions:transition' },
+    { target: 'reward_issued', label: 'Issue Reward', tone: 'emerald', requiredPerm: 'submissions:transition' },
+    { target: 'disputed', label: 'Mark Disputed', tone: 'red', requiredPerm: 'disputes:resolve' },
   ],
   liquidated: [
-    { target: 'reward_issued', label: 'Issue Reward', tone: 'emerald' },
-    { target: 'disputed', label: 'Mark Disputed', tone: 'red' },
+    { target: 'reward_issued', label: 'Issue Reward', tone: 'emerald', requiredPerm: 'submissions:transition' },
+    { target: 'disputed', label: 'Mark Disputed', tone: 'red', requiredPerm: 'disputes:resolve' },
   ],
   reward_issued: [
-    { target: 'disputed', label: 'Open Dispute', tone: 'copper' },
-    { target: 'reversed', label: 'Reverse Points', tone: 'red' },
+    { target: 'disputed', label: 'Open Dispute', tone: 'copper', requiredPerm: 'disputes:resolve' },
+    { target: 'reversed', label: 'Reverse Points', tone: 'red', requiredPerm: 'disputes:resolve' },
   ],
   flagged_for_fraud: [
-    { target: 'pending_verification', label: 'Return to Verification', tone: 'copper' },
-    { target: 'rejected', label: 'Reject', tone: 'red' },
+    { target: 'pending_verification', label: 'Return to Verification', tone: 'copper', requiredPerm: 'submissions:transition' },
+    { target: 'rejected', label: 'Reject', tone: 'red', requiredPerm: 'submissions:transition' },
   ],
   disputed: [
-    { target: 'reward_issued', label: 'Resolve -> Issue', tone: 'emerald' },
-    { target: 'reversed', label: 'Resolve -> Reverse', tone: 'red' },
+    { target: 'reward_issued', label: 'Resolve -> Issue', tone: 'emerald', requiredPerm: 'submissions:transition' },
+    { target: 'reversed', label: 'Resolve -> Reverse', tone: 'red', requiredPerm: 'disputes:resolve' },
   ],
 };
+
+function badgeClassForStatus(status: string): string {
+  if (status === 'CONNECTED') return 'text-[#10B981]';
+  if (status === 'IAM_RESTRICTED' || status === 'DEGRADED') return 'text-[#D89060]';
+  return 'text-[#F87171]';
+}
 
 export function AdminDashboard() {
   const { user, backendSession, isAdmin } = useAuth();
@@ -103,6 +112,7 @@ export function AdminDashboard() {
   const [audits, setAudits] = useState<SecurityAuditRecord[]>([]);
   const [rateLimits, setRateLimits] = useState<RateLimitWindowSummary[]>([]);
   const [health, setHealth] = useState<BackendHealthStatus | null>(null);
+  const [diagnostics, setDiagnostics] = useState<BackendDiagnosticsReport | null>(null);
   const [runtimeConfig, setRuntimeConfig] = useState<PennyVaultRuntimeConfig>(DEFAULT_APP_CONFIG);
   const [integrations, setIntegrations] = useState<IntegrationReadinessSnapshotResponse | null>(
     null
@@ -127,6 +137,11 @@ export function AdminDashboard() {
   const [adjSubmitting, setAdjSubmitting] = useState(false);
   const [configSaving, setConfigSaving] = useState(false);
 
+  const permissionsSet = useMemo(
+    () => new Set(backendSession?.permissions ?? []),
+    [backendSession?.permissions]
+  );
+
   const loadData = useCallback(async () => {
     if (!isAdmin) return;
     setLoading(true);
@@ -134,6 +149,7 @@ export function AdminDashboard() {
     try {
       const overview = await adminFetchOverviewApi();
       setHealth(overview.health);
+      setDiagnostics(overview.diagnostics);
       setRuntimeConfig(overview.config);
       setIntegrations(overview.integrations);
       setUsers(overview.users);
@@ -147,16 +163,17 @@ export function AdminDashboard() {
         setAdjUserId(overview.users[0].uid);
       }
     } catch (overviewErr) {
-      // If Firebase Admin SDK Firestore reads are IAM-restricted on Starter Tier preview,
-      // fall back cleanly to authenticated client Firestore reads + public health/config APIs.
+      // Fallback when Admin SDK Firestore IAM is unavailable in Starter Tier preview
       try {
-        const [healthRes, cfgRes, merchRes, clientData] = await Promise.all([
+        const [healthRes, diagRes, cfgRes, merchRes, clientData] = await Promise.all([
           fetchBackendHealth().catch(() => null),
+          adminFetchDiagnosticsApi().catch(() => null),
           fetchBackendPublicConfig().catch(() => null),
           fetchMerchantsAndReadiness().catch(() => null),
           adminFetchPlatformData(),
         ]);
         if (healthRes) setHealth(healthRes);
+        if (diagRes) setDiagnostics(diagRes);
         if (cfgRes?.config) setRuntimeConfig(cfgRes.config);
         if (merchRes?.readiness) setIntegrations(merchRes.readiness);
         setUsers(clientData.users);
@@ -261,8 +278,7 @@ export function AdminDashboard() {
 
   function toggleCardAcquisitionIndex(subId: string, cardCount: number, idx: number) {
     setSelectedCardIndices((prev) => {
-      const current =
-        prev[subId] ?? Array.from({ length: cardCount }, (_, i) => i);
+      const current = prev[subId] ?? Array.from({ length: cardCount }, (_, i) => i);
       const exists = current.includes(idx);
       const next = exists ? current.filter((n) => n !== idx) : [...current, idx].sort((a, b) => a - b);
       return { ...prev, [subId]: next };
@@ -338,12 +354,7 @@ export function AdminDashboard() {
   }
 
   async function handleToggleConfigFlag(
-    key:
-      | 'sandboxOnly'
-      | 'maintenanceMode'
-      | 'submissionsSuspended'
-      | 'liveVerificationKillSwitch'
-      | 'rewardIssuanceKillSwitch'
+    key: 'maintenanceMode' | 'submissionsSuspended'
   ) {
     setConfigSaving(true);
     setError(null);
@@ -369,13 +380,17 @@ export function AdminDashboard() {
             Administrator Access Restricted
           </h1>
           <p className="text-sm text-[#9BA3B0]">
-            This console is protected by server-verified Firebase Custom Claims, RBAC permissions,
-            and locked Firestore rules. Access is restricted to provisioned administrators.
+            This console is protected exclusively by server-verified Firebase Auth custom claims,
+            RBAC permissions, token revocation checks, and locked Firestore security rules.
           </p>
         </div>
       </div>
     );
   }
+
+  const isIamRestricted =
+    health?.checks.firestoreConnectivity === 'IAM_RESTRICTED' ||
+    diagnostics?.checks.firestoreWrite === 'IAM_RESTRICTED';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 lg:py-12 space-y-6">
@@ -384,7 +399,7 @@ export function AdminDashboard() {
         <div className="space-y-1">
           <p className="text-xs font-medium text-[#10B981] inline-flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4" />
-            Verified Administrator Console · Role: {backendSession?.role ?? 'admin'}
+            Verified Administrator Console · Role: {backendSession?.role ?? 'claims-verified'}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#F1F3F5]">
             Platform Operations & Backend Governance
@@ -403,7 +418,7 @@ export function AdminDashboard() {
       </div>
 
       {/* IAM Notice when running in Starter Tier AI Studio Preview */}
-      {health && health.checks.firestoreAdmin === 'iam_restricted' && (
+      {isIamRestricted && (
         <div className="rounded-xl bg-[#1D1A15] border border-[#C87A4B]/50 p-4 flex items-start gap-3 text-xs sm:text-sm text-[#E5C8B0]">
           <AlertTriangle className="w-5 h-5 text-[#D89060] shrink-0 mt-0.5" />
           <div className="space-y-1">
@@ -412,9 +427,10 @@ export function AdminDashboard() {
             </p>
             <p className="leading-relaxed">
               The Express gateway (<span className="font-mono">/api/v1</span>) and Firebase ID token
-              verification are online, while Admin SDK Firestore writes require GCP IAM permissions
-              not active on Starter Tier preview containers. Deploy to Cloud Run or grant IAM (
-              <span className="font-mono">ADMIN_SETUP.md</span>) for full server writes.
+              verification are active, while Admin SDK Firestore writes require{' '}
+              <span className="font-mono">roles/datastore.user</span> and{' '}
+              <span className="font-mono">roles/firebaseauth.admin</span> in Cloud Run / GCP IAM (see{' '}
+              <span className="font-mono">DEPLOYMENT_CHECKLIST.md</span>).
             </p>
           </div>
         </div>
@@ -484,8 +500,8 @@ export function AdminDashboard() {
           [
             { id: 'queue', label: 'Submissions & Lifecycle', icon: Database },
             { id: 'users', label: 'Users & Penny Ledger', icon: Users },
-            { id: 'security', label: 'Health, Rate Limits & Audits', icon: Activity },
-            { id: 'config', label: 'Config & Readiness', icon: Sliders },
+            { id: 'security', label: 'Diagnostics, Rate Limits & Audits', icon: Activity },
+            { id: 'config', label: 'Config & Kill Switches', icon: Sliders },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -555,7 +571,9 @@ export function AdminDashboard() {
                     : sub.status === 'rejected'
                     ? 'rejected'
                     : 'pending_verification');
-                const actions = NEXT_ACTIONS_BY_STATE[currentLifecycle] ?? [];
+                const actions = (NEXT_ACTIONS_BY_STATE[currentLifecycle] ?? []).filter(
+                  (act) => permissionsSet.size === 0 || permissionsSet.has(act.requiredPerm)
+                );
                 const canSelectPartial =
                   sub.cardCount > 1 &&
                   (currentLifecycle === 'pending_verification' ||
@@ -640,12 +658,11 @@ export function AdminDashboard() {
                         </div>
                       ) : (
                         <span className="text-xs font-mono text-[#8E96A4] capitalize shrink-0">
-                          Terminal: {currentLifecycle.replace(/_/g, ' ')}
+                          {currentLifecycle.replace(/_/g, ' ')}
                         </span>
                       )}
                     </div>
 
-                    {/* Partial Acquisition Selector for Bulk Batches */}
                     {canSelectPartial && (
                       <div className="pt-2 border-t border-[#222630] flex flex-wrap items-center gap-2 text-xs">
                         <span className="text-[#8E96A4]">Cards to acquire ({selectedIndices.length}/{sub.cardCount}):</span>
@@ -695,7 +712,6 @@ export function AdminDashboard() {
       {/* TAB 2: Registered Users, Liabilities & Manual Ledger Adjustment */}
       {activeTab === 'users' && (
         <div className="space-y-6">
-          {/* Liability Totals Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {[
               { label: 'Available Liability', val: liabilityTotals.availablePoints, color: 'text-[#10B981]' },
@@ -713,7 +729,6 @@ export function AdminDashboard() {
             ))}
           </div>
 
-          {/* Registered Users Directory */}
           <section className="bg-[#181B21] border border-[#262B35] rounded-2xl overflow-hidden">
             <div className="p-5 border-b border-[#242832]">
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
@@ -759,57 +774,62 @@ export function AdminDashboard() {
             </div>
           </section>
 
-          {/* Manual Ledger Adjustment */}
           <section className="bg-[#181B21] border border-[#262B35] rounded-2xl p-6 space-y-4">
             <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
               Authoritative Manual Ledger Adjustment
             </h2>
-            <form
-              onSubmit={(e) => void handleManualAdjustment(e)}
-              className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
-            >
-              <div className="space-y-1">
-                <label className="text-xs text-[#9BA3B0] block">Target User</label>
-                <select
-                  value={adjUserId}
-                  onChange={(e) => setAdjUserId(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#111317] border border-[#2C323E] text-xs text-[#F1F3F5]"
-                >
-                  {users.map((u) => (
-                    <option key={u.uid} value={u.uid}>
-                      {u.displayName} ({u.email})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-[#9BA3B0] block">Points Delta (+/- integer)</label>
-                <input
-                  type="number"
-                  value={adjDelta}
-                  onChange={(e) => setAdjDelta(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#111317] border border-[#2C323E] font-mono text-sm text-[#F1F3F5]"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-[#9BA3B0] block">Audit Reason</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Required adjustment note"
-                  value={adjReason}
-                  onChange={(e) => setAdjReason(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#111317] border border-[#2C323E] text-xs text-[#F1F3F5]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={adjSubmitting || !adjUserId}
-                className="min-h-[42px] px-4 rounded-xl bg-[#C87A4B] hover:bg-[#D89060] text-[#111317] text-xs font-semibold cursor-pointer disabled:opacity-40"
+            {(permissionsSet.size === 0 || permissionsSet.has('ledger:reverse')) ? (
+              <form
+                onSubmit={(e) => void handleManualAdjustment(e)}
+                className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
               >
-                {adjSubmitting ? 'Posting Entry...' : 'Post Ledger Adjustment'}
-              </button>
-            </form>
+                <div className="space-y-1">
+                  <label className="text-xs text-[#9BA3B0] block">Target User</label>
+                  <select
+                    value={adjUserId}
+                    onChange={(e) => setAdjUserId(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-[#111317] border border-[#2C323E] text-xs text-[#F1F3F5]"
+                  >
+                    {users.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} ({u.email})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-[#9BA3B0] block">Points Delta (+/- integer)</label>
+                  <input
+                    type="number"
+                    value={adjDelta}
+                    onChange={(e) => setAdjDelta(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-[#111317] border border-[#2C323E] font-mono text-sm text-[#F1F3F5]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-[#9BA3B0] block">Audit Reason</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Required adjustment note"
+                    value={adjReason}
+                    onChange={(e) => setAdjReason(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-[#111317] border border-[#2C323E] text-xs text-[#F1F3F5]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={adjSubmitting || !adjUserId}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#C87A4B] hover:bg-[#D89060] text-[#111317] text-xs font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  {adjSubmitting ? 'Posting Entry...' : 'Post Ledger Adjustment'}
+                </button>
+              </form>
+            ) : (
+              <p className="text-xs text-[#8E96A4]">
+                Your RBAC role ({backendSession?.role}) does not hold <span className="font-mono">ledger:reverse</span> permission.
+              </p>
+            )}
 
             {ledgerEntries.length > 0 && (
               <div className="pt-4 border-t border-[#242832] space-y-2">
@@ -831,41 +851,56 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {/* TAB 3: Health, Rate Limits & Security Audits */}
+      {/* TAB 3: Diagnostics, Rate Limits & Security Audits */}
       {activeTab === 'security' && (
         <div className="space-y-6">
           <section className="bg-[#181B21] border border-[#262B35] rounded-2xl p-6 space-y-4">
-            <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
-              Backend Gateway Health & Connectivity
-            </h2>
-            {health ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-                <div className="bg-[#111317] border border-[#262B35] rounded-xl p-4 space-y-1">
-                  <p className="text-[#8E96A4]">Gateway Status</p>
-                  <p className="font-mono font-semibold text-[#10B981] uppercase">{health.status}</p>
-                  <p className="font-mono text-[#9BA3B0]">Uptime: {health.uptimeSeconds}s</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
+                Backend Diagnostics & Connectivity (Admin Only)
+              </h2>
+              {health && (
+                <span className="font-mono text-xs px-2.5 py-1 rounded bg-[#111317] border border-[#2C323E] text-[#9BA3B0]">
+                  {health.version} · uptime {health.uptimeSeconds}s
+                </span>
+              )}
+            </div>
+
+            {diagnostics ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  {[
+                    { label: 'Firestore Connectivity', val: diagnostics.checks.firestoreConnectivity },
+                    { label: 'Firestore Read Probe', val: diagnostics.checks.firestoreRead },
+                    { label: 'Firestore Write Probe', val: diagnostics.checks.firestoreWrite },
+                    { label: 'Composite Indexes', val: diagnostics.checks.compositeIndexes },
+                    { label: 'Auth Admin SDK', val: diagnostics.checks.adminAuthReadiness },
+                    { label: 'App Check Mode', val: diagnostics.checks.appCheckEnforcement.toUpperCase() },
+                    { label: 'Token Revocation Check', val: diagnostics.checks.tokenRevocationCheck ? 'ENABLED' : 'STANDARD' },
+                    { label: 'Database ID', val: diagnostics.firestoreDatabaseId },
+                  ].map((item) => (
+                    <div key={item.label} className="bg-[#111317] border border-[#262B35] rounded-xl p-3.5 space-y-1">
+                      <p className="text-[#8E96A4]">{item.label}</p>
+                      <p className={`font-mono font-semibold truncate ${badgeClassForStatus(item.val)}`}>
+                        {item.val}
+                      </p>
+                    </div>
+                  ))}
                 </div>
-                <div className="bg-[#111317] border border-[#262B35] rounded-xl p-4 space-y-1">
-                  <p className="text-[#8E96A4]">Service & Firestore DB</p>
-                  <p className="font-mono text-[#F1F3F5] truncate">
-                    {health.service} ({health.environment})
-                  </p>
-                  <p className="font-mono text-[#9BA3B0] truncate">
-                    {health.checks.firestoreDatabaseId}
-                  </p>
-                </div>
-                <div className="bg-[#111317] border border-[#262B35] rounded-xl p-4 space-y-1">
-                  <p className="text-[#8E96A4]">Admin SDK Checks</p>
-                  <p className="font-mono text-[#F1F3F5]">
-                    Auth: {health.checks.idTokenVerification} · DB: {health.checks.firestoreAdmin}
-                  </p>
-                  {health.checks.detail && (
-                    <p className="text-[#D89060] truncate">{health.checks.detail}</p>
-                  )}
-                </div>
+
+                {diagnostics.remediationHints.length > 0 && (
+                  <div className="bg-[#111317] border border-[#2C323E] rounded-xl p-4 space-y-1.5 text-xs">
+                    <p className="font-semibold text-[#D89060]">Remediation & Hardening Hints</p>
+                    <ul className="list-disc pl-4 space-y-1 text-[#9BA3B0]">
+                      {diagnostics.remediationHints.map((hint, idx) => (
+                        <li key={idx}>{hint}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ) : (
-              <p className="text-sm text-[#8E96A4]">Health probe unavailable.</p>
+              <p className="text-sm text-[#8E96A4]">Diagnostics probe unavailable.</p>
             )}
           </section>
 
@@ -931,7 +966,7 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {/* TAB 4: Runtime Config, Kill Switches & Readiness */}
+      {/* TAB 4: Runtime Config, Locked Kill Switches & Readiness */}
       {activeTab === 'config' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <section className="bg-[#181B21] border border-[#262B35] rounded-2xl p-6 space-y-4">
@@ -939,17 +974,13 @@ export function AdminDashboard() {
               Runtime Governance & Kill Switches
             </h2>
             <p className="text-xs text-[#8E96A4]">
-              Managed by <span className="font-mono">super_admin</span> via{' '}
-              <span className="font-mono">PATCH /api/v1/admin/config</span>.
+              Operational switches managed by <span className="font-mono">super_admin</span> via{' '}
+              <span className="font-mono">PATCH /api/v1/admin/config</span>. Commercial kill switches
+              remain locked in Phase 3.5 sandbox.
             </p>
             <div className="divide-y divide-[#222630]">
               {(
                 [
-                  {
-                    key: 'sandboxOnly',
-                    label: 'Synthetic Sandbox Only Mode',
-                    desc: 'Enforces synthetic-only validation and blocks live commercial card claims.',
-                  },
                   {
                     key: 'maintenanceMode',
                     label: 'Platform Maintenance Mode',
@@ -960,19 +991,11 @@ export function AdminDashboard() {
                     label: 'Suspend New Submissions',
                     desc: 'Emergency switch to reject new POST /api/v1/submissions requests.',
                   },
-                  {
-                    key: 'liveVerificationKillSwitch',
-                    label: 'Live Balance Verification Kill Switch',
-                    desc: 'Keeps real merchant balance querying disabled until Phase 4 licensing.',
-                  },
-                  {
-                    key: 'rewardIssuanceKillSwitch',
-                    label: 'Live Reward Issuance Kill Switch',
-                    desc: 'Prevents live digital reward catalog payouts outside synthetic testing.',
-                  },
                 ] as const
               ).map((item) => {
                 const enabled = runtimeConfig[item.key];
+                const canConfigUpdate =
+                  permissionsSet.size === 0 || permissionsSet.has('config:update');
                 return (
                   <div key={item.key} className="py-3.5 flex items-center justify-between gap-4">
                     <div>
@@ -981,7 +1004,7 @@ export function AdminDashboard() {
                     </div>
                     <button
                       type="button"
-                      disabled={configSaving}
+                      disabled={configSaving || !canConfigUpdate}
                       onClick={() => void handleToggleConfigFlag(item.key)}
                       className={`min-h-[36px] px-3.5 rounded-lg text-xs font-mono font-semibold shrink-0 cursor-pointer disabled:opacity-40 ${
                         enabled
@@ -994,6 +1017,37 @@ export function AdminDashboard() {
                   </div>
                 );
               })}
+
+              {(
+                [
+                  {
+                    key: 'sandboxOnly',
+                    label: 'Synthetic Sandbox Only Mode',
+                    desc: 'Server-locked in Phase 3.5; blocks all live commercial gift card claims.',
+                  },
+                  {
+                    key: 'liveVerificationKillSwitch',
+                    label: 'Live Balance Verification Kill Switch',
+                    desc: 'Server-locked in Phase 3.5 until merchant authorization & Phase 4 contracts.',
+                  },
+                  {
+                    key: 'rewardIssuanceKillSwitch',
+                    label: 'Live Reward Issuance Kill Switch',
+                    desc: 'Server-locked in Phase 3.5; real reward catalog issuance remains disabled.',
+                  },
+                ] as const
+              ).map((item) => (
+                <div key={item.key} className="py-3.5 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-medium text-[#F1F3F5]">{item.label}</p>
+                    <p className="text-xs text-[#8E96A4]">{item.desc}</p>
+                  </div>
+                  <span className="min-h-[34px] px-3 rounded-lg text-[11px] font-mono font-semibold shrink-0 inline-flex items-center gap-1.5 bg-[#1D1A15] border border-[#C87A4B]/50 text-[#D89060]">
+                    <Lock className="w-3.5 h-3.5" />
+                    LOCKED (SANDBOX)
+                  </span>
+                </div>
+              ))}
             </div>
           </section>
 

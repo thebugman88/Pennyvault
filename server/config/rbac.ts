@@ -18,11 +18,19 @@ export type AdminPermission =
   | 'support:read'
   | 'support:update';
 
+export class InvalidRoleClaimError extends Error {
+  public readonly statusCode = 403;
+  public readonly code = 'INVALID_ADMIN_ROLE_CLAIM';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidRoleClaimError';
+  }
+}
+
 /**
  * Role-Based Access Control (RBAC) permission matrix.
- * Roles are prepared structurally for future expansion; only Phase 3 sandbox
- * permissions (monitoring, synthetic review, fraud flagging, audit/ledger viewing,
- * and safe config management) are granted. Live payout/settlement actions do not exist.
+ * Six-role hierarchy; live merchant/payout permissions do not exist in sandbox phases.
  */
 export const ROLE_PERMISSIONS: Record<UserRole, readonly AdminPermission[]> = {
   member: [],
@@ -107,16 +115,44 @@ export function isAdminRole(role: unknown): role is AdminRole {
   );
 }
 
-export function resolveRoleFromClaims(claims: Record<string, unknown> | undefined): UserRole {
+/**
+ * Validates Firebase Auth custom claims strictly against the explicit ADMIN_ROLES allowlist.
+ * Rejects unknown, malformed, or conflicting claims rather than silently ignoring them.
+ */
+export function resolveValidatedClaimsRole(
+  claims: Record<string, unknown> | undefined
+): UserRole {
   if (!claims) return 'member';
-  const claimedRole = claims.pvRole;
-  if (isAdminRole(claimedRole)) {
-    return claimedRole;
+
+  if (claims.admin !== undefined && typeof claims.admin !== 'boolean') {
+    throw new InvalidRoleClaimError('Malformed "admin" custom claim type.');
   }
+
+  if (claims.pvRole !== undefined) {
+    if (typeof claims.pvRole !== 'string' || !isAdminRole(claims.pvRole)) {
+      throw new InvalidRoleClaimError(
+        'Custom claim "pvRole" is not an authorized PennyVault administrator role.'
+      );
+    }
+    if (claims.admin === false) {
+      throw new InvalidRoleClaimError(
+        'Conflicting administrator claims: "admin" is false while "pvRole" is set.'
+      );
+    }
+    return claims.pvRole;
+  }
+
   if (claims.admin === true) {
     return 'admin';
   }
+
   return 'member';
+}
+
+export function resolveRoleFromClaims(
+  claims: Record<string, unknown> | undefined
+): UserRole {
+  return resolveValidatedClaimsRole(claims);
 }
 
 export function hasPermission(role: UserRole, permission: AdminPermission): boolean {

@@ -8,6 +8,7 @@ import {
   VALIDATION_LIMITS,
 } from '../../src/lib/validationConstants.ts';
 import type {
+  DuplicateRegistryRecord,
   LedgerEntryRecord,
   PointTransaction,
   SecurityAuditRecord,
@@ -222,6 +223,40 @@ export class FirestoreVaultAdapter implements VaultTransactionRunner {
           });
         },
 
+        async getDuplicateRecord(registryId: string): Promise<DuplicateRegistryRecord | null> {
+          const snap = await fsTx.get(db.collection('duplicateRegistry').doc(registryId));
+          if (!snap.exists) return null;
+          const d = snap.data() as Record<string, unknown>;
+          return {
+            id: String(d.id ?? registryId),
+            environment: (d.environment as EnvironmentMode) ?? 'sandbox',
+            cardFingerprint: String(d.cardFingerprint ?? ''),
+            testLabelNormalized: String(d.testLabelNormalized ?? ''),
+            merchant: String(d.merchant ?? ''),
+            submissionId: String(d.submissionId ?? ''),
+            userId: String(d.userId ?? ''),
+            status:
+              d.status === 'issued' || d.status === 'released' ? d.status : 'active',
+            createdAtMs: toMs(d.createdAt, nowMs),
+            updatedAtMs: toMs(d.updatedAt, nowMs),
+          };
+        },
+
+        async saveDuplicateRecord(record: DuplicateRegistryRecord): Promise<void> {
+          fsTx.set(db.collection('duplicateRegistry').doc(record.id), {
+            id: record.id,
+            environment: record.environment,
+            cardFingerprint: record.cardFingerprint,
+            testLabelNormalized: record.testLabelNormalized,
+            merchant: record.merchant,
+            submissionId: record.submissionId,
+            userId: record.userId,
+            status: record.status,
+            createdAt: Timestamp.fromMillis(record.createdAtMs),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        },
+
         async getRateLimit(key: string): Promise<RateLimitCounterState | null> {
           const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_');
           const snap = await fsTx.get(db.collection('rateLimits').doc(safeKey));
@@ -266,6 +301,11 @@ export class FirestoreVaultAdapter implements VaultTransactionRunner {
             userId: String(d.userId ?? ''),
             operation: String(d.operation ?? ''),
             resourceId: String(d.resourceId ?? ''),
+            payloadHash: typeof d.payloadHash === 'string' ? d.payloadHash : undefined,
+            environment:
+              typeof d.environment === 'string'
+                ? (d.environment as EnvironmentMode)
+                : undefined,
             responsePayload: (d.responsePayload as Record<string, unknown>) ?? {},
             createdAtMs: toMs(d.createdAt, nowMs),
           };
@@ -278,6 +318,8 @@ export class FirestoreVaultAdapter implements VaultTransactionRunner {
             userId: record.userId,
             operation: record.operation,
             resourceId: record.resourceId,
+            ...(record.payloadHash ? { payloadHash: record.payloadHash } : {}),
+            ...(record.environment ? { environment: record.environment } : {}),
             responsePayload: record.responsePayload,
             createdAt: FieldValue.serverTimestamp(),
           });

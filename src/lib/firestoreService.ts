@@ -1,7 +1,6 @@
 import { User } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
   DocumentSnapshot,
   getDoc,
@@ -18,15 +17,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { DEFAULT_APP_CONFIG, PennyVaultRuntimeConfig, checkSubmissionThrottle } from './appConfig';
+import { DEFAULT_APP_CONFIG, PennyVaultRuntimeConfig } from './appConfig';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getCachedMetadata, setCachedMetadata } from './metadataCache';
-import { calculateRecovery } from './pennyMath';
 import {
+  AdminRole,
   EnvironmentMode,
   LedgerEntryType,
   RewardCategory,
-  SupportTopic,
   TransactionLifecycleState,
   UserRole,
   VALIDATION_LIMITS,
@@ -35,7 +33,6 @@ import {
   LedgerEntryRecord,
   PointTransaction,
   PolicyAcceptanceRecord,
-  SubmissionMode,
   SubmissionStatus,
   TradeInCard,
   TradeInSubmission,
@@ -56,7 +53,7 @@ function mapUserProfile(data: Record<string, unknown>, fallbackUid: string): Use
   const rawRole = String(data.role ?? 'member');
   const role: UserRole =
     rawRole === 'member' ||
-    VALIDATION_LIMITS.ADMIN_ROLES.includes(rawRole as (typeof VALIDATION_LIMITS.ADMIN_ROLES)[number])
+    VALIDATION_LIMITS.ADMIN_ROLES.includes(rawRole as AdminRole)
       ? (rawRole as UserRole)
       : 'member';
 
@@ -253,17 +250,13 @@ export async function getPublicAppConfig(): Promise<PennyVaultRuntimeConfig> {
       )
         ? (data.environmentMode as EnvironmentMode)
         : DEFAULT_APP_CONFIG.environmentMode,
-      sandboxOnly: Boolean(data.sandboxOnly ?? DEFAULT_APP_CONFIG.sandboxOnly),
+      sandboxOnly: true,
       maintenanceMode: Boolean(data.maintenanceMode ?? DEFAULT_APP_CONFIG.maintenanceMode),
       submissionsSuspended: Boolean(
         data.submissionsSuspended ?? DEFAULT_APP_CONFIG.submissionsSuspended
       ),
-      liveVerificationKillSwitch: Boolean(
-        data.liveVerificationKillSwitch ?? DEFAULT_APP_CONFIG.liveVerificationKillSwitch
-      ),
-      rewardIssuanceKillSwitch: Boolean(
-        data.rewardIssuanceKillSwitch ?? DEFAULT_APP_CONFIG.rewardIssuanceKillSwitch
-      ),
+      liveVerificationKillSwitch: true,
+      rewardIssuanceKillSwitch: true,
     };
     setCachedMetadata('appConfig:public', merged);
     return merged;
@@ -318,19 +311,42 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
   }
 }
 
+/**
+ * Authoritative client check aligned strictly with backend RBAC:
+ * - Verified email required.
+ * - Custom claims (pvRole in ADMIN_ROLES or admin === true) are the SOLE grant source.
+ * - /admins/{uid} is NEVER a privilege fallback; it can only revoke/restrict claims.
+ */
 export async function checkAdminAccess(user: User): Promise<boolean> {
-  if (!user.emailVerified) return false;
+  if (!user.emailVerified || !user.email) return false;
   try {
     const tokenResult = await user.getIdTokenResult();
-    if (tokenResult.claims?.admin === true) {
-      return true;
+    const claims = tokenResult.claims ?? {};
+    const pvRole = claims.pvRole;
+    const hasValidPvRole =
+      typeof pvRole === 'string' &&
+      VALIDATION_LIMITS.ADMIN_ROLES.includes(pvRole as AdminRole);
+    const hasAdminFlag = claims.admin === true;
+
+    if (claims.admin === false) return false;
+    if (!hasValidPvRole && !hasAdminFlag) {
+      return false;
     }
-  } catch {
-    // Continue to restricted /admins registry check
-  }
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    return adminSnap.exists();
+
+    // Optional restriction check against /admins/{uid} metadata (never grants access)
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+      if (adminSnap.exists()) {
+        const data = adminSnap.data() as Record<string, unknown>;
+        if (data.revoked === true || data.disabled === true || data.active === false) {
+          return false;
+        }
+      }
+    } catch {
+      // Ignore read errors; custom claims remain authoritative
+    }
+
+    return true;
   } catch {
     return false;
   }
@@ -363,13 +379,18 @@ export function subscribeUserSubmissions(
   maxItems = DEFAULT_APP_CONFIG.dashboardPageSize
 ): () => void {
   const path = 'submissions';
-  const q = query(collection(db, path), where('userId', '==', uid), limit(maxItems));
+  const q = query(
+    collection(db, path),
+    where('userId', '==', uid),
+    orderBy('createdAt', 'desc'),
+    limit(maxItems)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs
-        .map((d) => mapSubmission(d.data() as Record<string, unknown>, d.id))
-        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const items = snapshot.docs.map((d) =>
+        mapSubmission(d.data() as Record<string, unknown>, d.id)
+      );
       onData(items);
     },
     (error) => {
@@ -384,13 +405,18 @@ export function subscribeUserTransactions(
   maxItems = 25
 ): () => void {
   const path = 'transactions';
-  const q = query(collection(db, path), where('userId', '==', uid), limit(maxItems));
+  const q = query(
+    collection(db, path),
+    where('userId', '==', uid),
+    orderBy('createdAt', 'desc'),
+    limit(maxItems)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs
-        .map((d) => mapTransaction(d.data() as Record<string, unknown>, d.id))
-        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const items = snapshot.docs.map((d) =>
+        mapTransaction(d.data() as Record<string, unknown>, d.id)
+      );
       onData(items);
     },
     (error) => {
@@ -405,102 +431,24 @@ export function subscribeUserLedgerEntries(
   maxItems = 35
 ): () => void {
   const path = 'ledgerEntries';
-  const q = query(collection(db, path), where('userId', '==', uid), limit(maxItems));
+  const q = query(
+    collection(db, path),
+    where('userId', '==', uid),
+    orderBy('createdAt', 'desc'),
+    limit(maxItems)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
-      const items = snapshot.docs
-        .map((d) => mapLedgerEntry(d.data() as Record<string, unknown>, d.id))
-        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const items = snapshot.docs.map((d) =>
+        mapLedgerEntry(d.data() as Record<string, unknown>, d.id)
+      );
       onData(items);
     },
     () => {
-      // Non-fatal fallback if rules/indexes are still propagating
       onData([]);
     }
   );
-}
-
-export async function createSyntheticSubmission(params: {
-  user: User;
-  profile: UserProfile | null;
-  mode: SubmissionMode;
-  cards: TradeInCard[];
-  recentTimestampsMs?: number[];
-}): Promise<string> {
-  const { user, profile, mode, cards, recentTimestampsMs = [] } = params;
-  if (!user.email || !user.emailVerified) {
-    throw new Error('Verified Google account required before submitting test cards.');
-  }
-
-  const config = await getPublicAppConfig();
-  const throttle = checkSubmissionThrottle({
-    recentSubmissionTimestampsMs: recentTimestampsMs,
-    config,
-  });
-  if (!throttle.allowed) {
-    throw new Error(throttle.reason || 'Submission throttled. Please try again shortly.');
-  }
-
-  if (cards.length < 1 || cards.length > config.maxCardsPerSubmission) {
-    throw new Error(
-      `Submissions must include between 1 and ${config.maxCardsPerSubmission} synthetic cards.`
-    );
-  }
-
-  const sanitizedCards: TradeInCard[] = cards.map((card) => {
-    const merchant = card.merchant.trim().slice(0, VALIDATION_LIMITS.MERCHANT_MAX);
-    const testLabel = card.testLabel.trim().slice(0, VALIDATION_LIMITS.TEST_LABEL_MAX);
-    const balanceCents = Math.round(card.balanceCents);
-    if (!merchant || !testLabel) {
-      throw new Error('Each synthetic card requires a merchant name and synthetic test label.');
-    }
-    if (balanceCents < config.minBalanceCents || balanceCents > config.maxBalanceCents) {
-      throw new Error('Every card balance must be between $0.01 and $2.00.');
-    }
-    return { merchant, testLabel, balanceCents };
-  });
-
-  const breakdown = calculateRecovery(sanitizedCards.map((c) => c.balanceCents));
-  const submissionRef = doc(collection(db, 'submissions'));
-  const submissionId = submissionRef.id;
-
-  const payload = {
-    id: submissionId,
-    userId: user.uid,
-    userEmail: user.email.slice(0, VALIDATION_LIMITS.EMAIL_MAX),
-    userDisplayName: sanitizeDisplayName(profile?.displayName ?? user.displayName, user.email),
-    mode,
-    status: 'pending',
-    isSyntheticTest: true,
-    cardCount: breakdown.cardCount,
-    grossCents: breakdown.grossCents,
-    recoveryRatePercent: breakdown.recoveryRatePercent,
-    pennyPoints: breakdown.pennyPoints,
-    platformRetainedCents: breakdown.platformRetainedCents,
-    cards: sanitizedCards,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  try {
-    await setDoc(submissionRef, payload);
-    return submissionId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `submissions/${submissionId}`);
-  }
-}
-
-export async function cancelPendingSubmission(submissionId: string): Promise<void> {
-  if (!VALIDATION_LIMITS.ID_PATTERN.test(submissionId)) {
-    throw new Error('Invalid submission identifier.');
-  }
-  const path = `submissions/${submissionId}`;
-  try {
-    await deleteDoc(doc(db, 'submissions', submissionId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
 }
 
 export async function updateUserPreferences(
@@ -575,60 +523,26 @@ export async function recordPolicyAcceptance(params: {
 
 export async function fetchUserPolicyAcceptances(uid: string): Promise<PolicyAcceptanceRecord[]> {
   try {
-    const q = query(collection(db, 'policyAcceptances'), where('userId', '==', uid), limit(30));
+    const q = query(
+      collection(db, 'policyAcceptances'),
+      where('userId', '==', uid),
+      orderBy('acceptedAt', 'desc'),
+      limit(30)
+    );
     const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => {
-        const data = d.data() as Record<string, unknown>;
-        return {
-          id: String(data.id ?? d.id),
-          userId: String(data.userId ?? uid),
-          policyKey: String(data.policyKey ?? ''),
-          policyVersion: String(data.policyVersion ?? ''),
-          isDraftPolicy: Boolean(data.isDraftPolicy ?? true),
-          acceptedAtMs: toMillis(data.acceptedAt),
-        };
-      })
-      .sort((a, b) => b.acceptedAtMs - a.acceptedAtMs);
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: String(data.id ?? d.id),
+        userId: String(data.userId ?? uid),
+        policyKey: String(data.policyKey ?? ''),
+        policyVersion: String(data.policyVersion ?? ''),
+        isDraftPolicy: Boolean(data.isDraftPolicy ?? true),
+        acceptedAtMs: toMillis(data.acceptedAt),
+      };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'policyAcceptances');
-  }
-}
-
-export async function submitSupportRequest(params: {
-  user: User;
-  senderName: string;
-  topic: SupportTopic;
-  message: string;
-}): Promise<string> {
-  const { user, senderName, topic, message } = params;
-  if (!user.email || !user.emailVerified) {
-    throw new Error('Please sign in with your verified Google account to submit a support ticket.');
-  }
-  const cleanName = senderName.trim().slice(0, VALIDATION_LIMITS.DISPLAY_NAME_MAX);
-  const cleanMsg = message.trim().slice(0, VALIDATION_LIMITS.SUPPORT_MESSAGE_MAX);
-  if (!cleanName) throw new Error('Please provide your name.');
-  if (cleanMsg.length < VALIDATION_LIMITS.SUPPORT_MESSAGE_MIN) {
-    throw new Error(
-      `Support message must be at least ${VALIDATION_LIMITS.SUPPORT_MESSAGE_MIN} characters.`
-    );
-  }
-  const reqRef = doc(collection(db, 'supportRequests'));
-  try {
-    await setDoc(reqRef, {
-      id: reqRef.id,
-      userId: user.uid,
-      senderName: cleanName,
-      senderEmail: user.email.slice(0, VALIDATION_LIMITS.EMAIL_MAX),
-      topic,
-      message: cleanMsg,
-      status: 'open',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return reqRef.id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `supportRequests/${reqRef.id}`);
   }
 }
 
@@ -674,76 +588,5 @@ export async function adminFetchPlatformData(params?: {
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'admin/platformData');
-  }
-}
-
-export async function adminReviewSubmission(params: {
-  submission: TradeInSubmission;
-  decision: 'approved' | 'rejected';
-  adminUid: string;
-  reviewNote: string;
-  allUserSubmissions: TradeInSubmission[];
-}): Promise<void> {
-  const { submission, decision, adminUid, reviewNote, allUserSubmissions } = params;
-  const cleanNote = reviewNote.trim().slice(0, VALIDATION_LIMITS.REVIEW_NOTE_MAX);
-  const subRef = doc(db, 'submissions', submission.id);
-  const userRef = doc(db, 'users', submission.userId);
-  const txRef = doc(collection(db, 'transactions'));
-  const auditRef = doc(collection(db, 'securityAudits'));
-
-  const updatedList = allUserSubmissions.map((s) =>
-    s.id === submission.id ? { ...s, status: decision } : s
-  );
-
-  const availablePoints = updatedList
-    .filter((s) => s.status === 'approved')
-    .reduce((acc, s) => acc + s.pennyPoints, 0);
-  const pendingPoints = updatedList
-    .filter((s) => s.status === 'pending')
-    .reduce((acc, s) => acc + s.pennyPoints, 0);
-  const lifetimeRecoveredCents = updatedList
-    .filter((s) => s.status === 'approved')
-    .reduce((acc, s) => acc + s.grossCents, 0);
-
-  try {
-    const batch = writeBatch(db);
-    batch.update(subRef, {
-      status: decision,
-      reviewNote: cleanNote,
-      reviewedBy: adminUid,
-      updatedAt: serverTimestamp(),
-    });
-    batch.update(userRef, {
-      availablePoints,
-      pendingPoints,
-      lifetimeRecoveredCents,
-      totalSubmissions: updatedList.length,
-      updatedAt: serverTimestamp(),
-    });
-    if (decision === 'approved') {
-      batch.set(txRef, {
-        id: txRef.id,
-        userId: submission.userId,
-        submissionId: submission.id,
-        type: 'credit_recovery',
-        pointsDelta: submission.pennyPoints,
-        grossCents: submission.grossCents,
-        isSyntheticTest: true,
-        note: cleanNote || 'Synthetic batch approved by administrator.',
-        createdBy: adminUid,
-        createdAt: serverTimestamp(),
-      });
-    }
-    batch.set(auditRef, {
-      id: auditRef.id,
-      actorUid: adminUid,
-      action: `submission_${decision}`,
-      targetPath: `submissions/${submission.id}`,
-      summary: `Marked synthetic batch (${submission.pennyPoints} pts) as ${decision}.`,
-      createdAt: serverTimestamp(),
-    });
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `submissions/${submission.id}`);
   }
 }

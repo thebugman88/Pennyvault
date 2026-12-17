@@ -32,21 +32,34 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Server-controlled administrator authority:
-    // Controlled strictly via owner CLI custom claims or /admins/{uid} registry.
-    function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.admin == true ||
-        request.auth.token.pvRole in [
-          'super_admin',
-          'admin',
-          'financial_operator',
-          'fraud_reviewer',
-          'customer_support',
-          'read_only_auditor'
-        ] ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+    // Server-controlled administrator authority (Phase 3.5):
+    // Custom claims are the SOLE source of administrator privilege.
+    // /admins/{uid} is NEVER a fallback privilege source; if present, it may only restrict/revoke access.
+    function isAdminClaim() {
+      return isVerifiedUser() &&
+        request.auth.token.admin != false && (
+          request.auth.token.pvRole in [
+            'super_admin',
+            'admin',
+            'financial_operator',
+            'fraud_reviewer',
+            'customer_support',
+            'read_only_auditor'
+          ] ||
+          request.auth.token.admin == true
+        );
+    }
+
+    function isNotRestrictedInAdminsRegistry() {
+      return !exists(/databases/$(database)/documents/admins/$(request.auth.uid)) || (
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('revoked', false) != true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('disabled', false) != true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('active', true) != false
       );
+    }
+
+    function isAdmin() {
+      return isAdminClaim() && isNotRestrictedInAdminsRegistry();
     }
 
     // --- Validation Blueprints ---
@@ -106,11 +119,8 @@ service cloud.firestore {
         data.acceptedAt is timestamp;
     }
 
-    // --- Collection Rules (Phase 3 Hardened Backend-First Model) ---
+    // --- Collection Rules (Phase 3.5 Hardened Backend-First Model) ---
 
-    // /users/{userId}: PII isolated to owner or verified admin.
-    // Clients can initialize a zero-balance 'member' profile and edit UI preferences ONLY.
-    // Clients can NEVER modify Penny Points balances, fractional remainders, or RBAC roles.
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -154,7 +164,6 @@ service cloud.firestore {
     }
 
     // /submissions/{submissionId}: Backend-only writes (/api/v1/submissions & /api/v1/admin/submissions/*/transition)
-    // Ensures every card in cards[] is independently validated and server rate-limited.
     match /submissions/{submissionId} {
       allow get: if isValidId(submissionId) && isSignedIn() && (
         existing().userId == request.auth.uid || isAdmin()
@@ -163,6 +172,11 @@ service cloud.firestore {
         resource.data.userId == request.auth.uid || isAdmin()
       );
       allow create, update, delete: if false;
+    }
+
+    // /duplicateRegistry/{registryId}: Server-only transactional duplicate card locks
+    match /duplicateRegistry/{registryId} {
+      allow read, write: if false;
     }
 
     // /transactions/{transactionId}: Immutable, backend-only writes
@@ -198,7 +212,7 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // /rateLimits/{limitKey}: Server-only rolling-window counters (admins read via backend/console)
+    // /rateLimits/{limitKey}: Server-only rolling-window counters
     match /rateLimits/{limitKey} {
       allow get: if isValidId(limitKey) && isAdmin();
       allow list: if isAdmin();
@@ -249,20 +263,20 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // /securityAudits/{auditId}: Admin-only immutable security audit trail (backend-only writes)
+    // /securityAudits/{auditId}: Admin-only immutable security audit trail
     match /securityAudits/{auditId} {
       allow get, list: if isAdmin();
       allow create, update, delete: if false;
     }
 
-    // /appConfig/{configId}: Public config readable, super_admin updates via backend /api/v1/admin/config
+    // /appConfig/{configId}: Public config readable, super_admin updates via backend
     match /appConfig/{configId} {
       allow get: if isValidId(configId) && (configId == 'public' || isAdmin());
       allow list: if isAdmin();
       allow create, update, delete: if false;
     }
 
-    // /admins/{userId}: Owner CLI / Firebase Admin SDK controlled authority ONLY. Never client-writable.
+    // /admins/{userId}: Owner CLI metadata & revocation tombstones. Never elevates privileges.
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
