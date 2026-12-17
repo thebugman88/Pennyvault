@@ -14,7 +14,7 @@
     "lint:rules": "eslint firestore.rules",
     "migrate:phase35": "tsx scripts/migrate-phase35.ts",
     "test": "tsx --test src/lib/pennyMath.test.ts src/lib/appConfig.test.ts server/validators/submissionValidator.test.ts server/middleware/auth.test.ts server/services/vaultEngine.test.ts firestore.rules.test.ts",
-    "test:emulator": "firebase emulators:exec --only firestore 'npx tsx --test tests/firestore.emulator.test.ts'"
+    "test:emulator": "firebase emulators:exec --only firestore './node_modules/.bin/tsx --test tests/firestore.emulator.test.ts'"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

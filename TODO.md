@@ -12,7 +12,7 @@
 
 ## Operational & Phase 4 Next Steps (Owner / Commercial Phase)
 - [ ] Deploy `Dockerfile` to Cloud Run with ADC IAM roles (`roles/datastore.user`, `roles/firebaseauth.admin`)
-- [ ] Deploy composite indexes (`firebase deploy --only firestore:indexes`) and run `npm run test:emulator` in Java CI
+- [ ] Deploy composite indexes (`firebase deploy --only firestore:indexes`) and run `bun run test:emulator` in Java CI
 - [ ] Run `scripts/migrate-phase35.ts --execute` (after dry-run review) and `scripts/provision-admin.ts --grant` for initial `super_admin`
 - [ ] Configure GCP billing budget alerts, `APP_CHECK_ENFORCEMENT=enforce`, `REQUIRE_TOKEN_REVOCATION_CHECK=true`, and final `VITE_SITE_URL`
 - [ ] Obtain legal counsel review of all 14 `DRAFT` policies

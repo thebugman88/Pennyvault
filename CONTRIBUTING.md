@@ -11,9 +11,11 @@ Thank you for helping build PennyVault cleanly and securely.
 ## Pull Request / Change Verification Checklist
 Run every check before submitting changes:
 ```bash
-npm run lint
-npm run build
-npx eslint firestore.rules
-npx tsx --test src/lib/pennyMath.test.ts src/lib/appConfig.test.ts firestore.rules.test.ts
+bun install --frozen-lockfile
+bun run lint
+bun run lint:rules
+bun run build
+bun run build:server
+bun run test
 ```
 Update `CHANGELOG.md` and relevant `.md` documentation files whenever schemas, routes, or security controls change.

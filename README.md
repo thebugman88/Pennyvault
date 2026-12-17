@@ -20,28 +20,28 @@ PennyVault is a micro-balance gift card recovery platform designed to give peopl
 
 ### Environment-Constrained or Simulated Items
 - **Starter Tier Preview IAM Limitation**: AI Studio's preview runtime verifies Firebase ID tokens cleanly, while Admin SDK Firestore writes and revocation lookups require GCP IAM permissions active on Cloud Run / owner environments (`IAM_RESTRICTED` reported transparently).
-- **CI/Local-Only Docker & Firestore Emulator Suite**: `.github/workflows/ci.yml` configures Java 21 for `npm run test:emulator` (`tests/firestore.emulator.test.ts`); Docker/Java are absent in the workspace container.
+- **CI/Local-Only Docker & Firestore Emulator Suite**: `.github/workflows/ci.yml` configures Bun `1.4.5`, Node `22`, pinned `firebase-tools@16.0.0`, and Java `21` for `bun run test:emulator` (`tests/firestore.emulator.test.ts`); Docker/Java are absent in the workspace container.
 - **Synthetic Card Catalog & Draft Policies**: `/supported-cards`, `/trade-in`, `/rewards` use placeholder synthetic data, and `/legal/*` remain `DRAFT` pending legal counsel review.
 
 ---
 
 ## Quick Start
 
-1. Install dependencies:
+1. Install dependencies from the committed `bun.lock` (using Bun `1.4.5`):
    ```bash
-   bun install --frozen-lockfile   # or: npm install
+   bun install --frozen-lockfile
    ```
 2. Start the full-stack dev server (Express API gateway + Vite SPA on port `3000`):
    ```bash
-   npm run dev
+   bun run dev
    ```
 3. Verify TypeScript, Firestore rules linting, tests, frontend build, and server build:
    ```bash
-   npm run lint && npm run lint:rules && npm test && npm run build && npm run build:server
+   bun run lint && bun run lint:rules && bun run test && bun run build && bun run build:server
    ```
-4. Run the compiled production server natively on Node 22:
+4. Run the compiled production server natively on Node 22 (no Bun required at runtime):
    ```bash
-   NODE_ENV=production npm start
+   NODE_ENV=production node dist-server/server.js
    ```
 
 ---

@@ -11,21 +11,21 @@
 Dry-run is enabled by default and production requires an explicit `--allow-production` flag:
 ```bash
 # Dry-run inspection (safe; writes nothing)
-npm run migrate:phase35
+bun run migrate:phase35
 
 # Apply idempotent backfills (normalized user balances, appConfig kill switches, /duplicateRegistry locks)
-npx tsx scripts/migrate-phase35.ts --execute
+./node_modules/.bin/tsx scripts/migrate-phase35.ts --execute
 ```
 
 ## 3. Deployment Order
 1. Deploy updated Firestore Security Rules and Composite Indexes:
    ```bash
-   npm run lint:rules
+   bun run lint:rules
    firebase deploy --only firestore:rules,firestore:indexes
    ```
 2. Build production frontend and compiled server bundles:
    ```bash
-   npm run build && npm run build:server
+   bun run build && bun run build:server
    ```
 3. Build and deploy the Cloud Run multi-stage container (`node dist-server/server.js`) with ADC IAM permissions (`roles/datastore.user`, `roles/firebaseauth.admin`).
-4. Execute `npx tsx scripts/migrate-phase35.ts --execute` and verify `scripts/provision-admin.ts --inspect --uid <UID>` confirms custom claims match `/admins/{uid}` (and have affected admins refresh tokens via re-login / `getIdToken(true)`).
+4. Execute `./node_modules/.bin/tsx scripts/migrate-phase35.ts --execute` and verify `scripts/provision-admin.ts --inspect --uid <UID>` confirms custom claims match `/admins/{uid}` (and have affected admins refresh tokens via re-login / `getIdToken(true)`).

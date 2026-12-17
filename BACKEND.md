@@ -3,7 +3,7 @@
 ## 1. Architecture Summary
 PennyVault's trusted backend runs as a modular **Node.js 22 + Express + TypeScript** server (`server.ts`) designed for Google Cloud Run (via multi-stage non-root `Dockerfile`) or local unified full-stack serving on port `3000`.
 - **Development Mode (`NODE_ENV !== 'production'`)**: Runs via `tsx server.ts`, handles `/api/v1/*` routes first, isolates unknown `/api/*` requests with structured JSON `404`, and mounts Vite's `middlewareMode: true` for the React SPA.
-- **Production Mode (`NODE_ENV === 'production'`)**: Compiled cleanly via `npm run build:server` (`tsconfig.server.json`) into `dist-server/server.js` and started with `node dist-server/server.js` (`npm start`), serving `/api/v1/*` and compiled static `dist/` assets with graceful `SIGTERM`/`SIGINT` shutdown.
+- **Production Mode (`NODE_ENV === 'production'`)**: Compiled cleanly via `bun run build:server` (`tsconfig.server.json`) into `dist-server/server.js` and started directly on Node 22 with `node dist-server/server.js` (`bun start`, without requiring Bun at runtime), serving `/api/v1/*` and compiled static `dist/` assets with graceful `SIGTERM`/`SIGINT` shutdown.
 
 ## 2. Backend Module Layout
 ```text

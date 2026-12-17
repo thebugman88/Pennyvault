@@ -22,25 +22,37 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
 
       - name: TypeScript check (client + server + tests)
-        run: npm run lint
+        run: bun run lint
 
       - name: Firestore security rules lint
-        run: npm run lint:rules
+        run: bun run lint:rules
 
       - name: Build frontend bundle
-        run: npm run build
+        run: bun run build
 
       - name: Compile Express server bundle
-        run: npm run build:server
+        run: bun run build:server
 
       - name: Run unit & security boundary tests
-        run: npm test
+        run: bun run test
 
   firestore-emulator:
     name: Firestore Rules Emulator Suite
@@ -55,7 +67,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
 
       - name: Set up Java 21 for Firebase Emulator
         uses: actions/setup-java@v4
@@ -63,10 +79,18 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies & Firebase CLI
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install dependencies (frozen lockfile) & pinned Firebase CLI
         run: |
-          npm ci
-          npm install -g firebase-tools
+          bun install --frozen-lockfile
+          bun add -g firebase-tools@16.0.0
 
       - name: Run Firestore emulator security tests
-        run: npm run test:emulator
+        run: bun run test:emulator

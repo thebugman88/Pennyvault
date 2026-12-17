@@ -21,22 +21,22 @@ Run from a trusted local workstation or Google Cloud Shell authenticated with Ap
 
 ### Inspect Existing Claims & Registry
 ```bash
-npx tsx scripts/provision-admin.ts --inspect --uid <FIREBASE_UID>
+./node_modules/.bin/tsx scripts/provision-admin.ts --inspect --uid <FIREBASE_UID>
 ```
 
 ### Dry-Run Grant (Preview Without Mutating)
 ```bash
-npx tsx scripts/provision-admin.ts --grant --uid <FIREBASE_UID> --role super_admin --actor owner-cli --reason "Initial bootstrap" --dry-run
+./node_modules/.bin/tsx scripts/provision-admin.ts --grant --uid <FIREBASE_UID> --role super_admin --actor owner-cli --reason "Initial bootstrap" --dry-run
 ```
 
 ### Grant Administrator Role
 ```bash
-npx tsx scripts/provision-admin.ts --grant --uid <FIREBASE_UID> --role super_admin --actor owner-cli --reason "Initial owner provisioning"
+./node_modules/.bin/tsx scripts/provision-admin.ts --grant --uid <FIREBASE_UID> --role super_admin --actor owner-cli --reason "Initial owner provisioning"
 ```
 
 ### Revoke Administrator Role
 ```bash
-npx tsx scripts/provision-admin.ts --revoke --uid <FIREBASE_UID> --actor owner-cli --reason "Offboarding"
+./node_modules/.bin/tsx scripts/provision-admin.ts --revoke --uid <FIREBASE_UID> --actor owner-cli --reason "Offboarding"
 ```
 
 > **Token Refresh & Revocation Notes (Phase 3.5)**:

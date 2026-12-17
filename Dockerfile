@@ -1,12 +1,22 @@
-# PennyVault Full-Stack Cloud Run Container (Compiled JS, Non-Root)
+# PennyVault Full-Stack Cloud Run Container (Compiled JS, Non-Root, Bun Lockfile)
 FROM node:22-slim AS builder
 
+COPY --from=oven/bun:1.4.5-slim /usr/local/bin/bun /usr/local/bin/bun
+
 WORKDIR /app
-COPY package.json ./
-RUN npm install --no-audit --no-fund
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY . .
-RUN npm run build && npm run build:server
+RUN bun run build && bun run build:server
+
+FROM node:22-slim AS prod-deps
+
+COPY --from=oven/bun:1.4.5-slim /usr/local/bin/bun /usr/local/bin/bun
+
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
 
 FROM node:22-slim AS runner
 WORKDIR /app
@@ -14,9 +24,8 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
-COPY package.json ./
-RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
-
+COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/dist-server ./dist-server
 COPY --from=builder --chown=node:node /app/firebase-applet-config.json ./firebase-applet-config.json

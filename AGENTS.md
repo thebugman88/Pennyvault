@@ -25,12 +25,12 @@ All future AI coding agents and engineers working on the PennyVault repository *
    - Administrator roles (`super_admin`, `admin`, `financial_operator`, `fraud_reviewer`, `customer_support`, `read_only_auditor`) must be assigned solely via `/scripts/provision-admin.ts` using Firebase Auth custom claims (`admin: true`, `pvRole`) + `email_verified === true`. `/admins/{uid}` is strictly restriction/metadata state and must **never** be used as a privilege fallback.
 3. **Firestore Rules Discipline**:
    - Maintain strict field allowlists (`keys().hasOnly(...)`) and default-deny catch-all rules (`match /{document=**} { allow read, write: if false; }`).
-   - Always run `npm run lint:rules` and `npm test` after modifying `firestore.rules`.
+   - Always run `bun run lint:rules` and `bun run test` after modifying `firestore.rules`.
 4. **Private Route SEO Exclusion**: Keep `noindex, nofollow` and `robots.txt` `Disallow` on `/dashboard`, `/profile`, `/admin`, and any authenticated account routes.
 
 ## 4. Architecture & Code Quality
-1. **Node 22 Compatibility & Modular Layout**: Keep pure calculation logic in `/src/lib/`, Express backend modules in `/server/`, explicit `.ts` relative imports with `import type` for types on server-shared modules so `tsx server.ts` and compiled `npm run build:server` (`dist-server/server.js`) execute cleanly in Node 22.
+1. **Node 22 Compatibility & Modular Layout**: Keep pure calculation logic in `/src/lib/`, Express backend modules in `/server/`, explicit `.ts` relative imports with `import type` for types on server-shared modules so `tsx server.ts` and compiled `bun run build:server` (`dist-server/server.js`) execute cleanly in Node 22.
 2. **Composite Indexes**: Keep `/firestore.indexes.json` synchronized whenever queries combine equality filters with `orderBy` sorting.
 3. **Documentation Sync**: Update `CHANGELOG.md`, `FEATURES.md`, `DATABASE.md`, `SECURITY.md`, `PRODUCTION_READINESS.md`, and `TODO.md` after every future phase.
-4. **Verification Before Completion**: Run `npm run lint`, `npm run lint:rules`, `npm run build`, `npm run build:server`, and `npm test`, and inspect desktop (`1440x900`) and mobile (`390x844`) views in a real browser.
+4. **Verification Before Completion**: Run `bun run lint`, `bun run lint:rules`, `bun run build`, `bun run build:server`, and `bun run test`, and inspect desktop (`1440x900`) and mobile (`390x844`) views in a real browser.
 

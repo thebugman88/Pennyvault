@@ -1,12 +1,12 @@
 # Testing & Verification Procedures
 
-## 1. Automated Unit, API Gateway & Security Tests (`npm test`)
-Run all 6 automated test files via `tsx --test`:
+## 1. Automated Unit, API Gateway & Security Tests (`bun run test`)
+Run all 6 automated test files via locally installed `tsx --test`:
 ```bash
-npm test
+bun run test
 ```
 
-### Suites Executed by `npm test`
+### Suites Executed by `bun run test`
 1. **`src/lib/pennyMath.test.ts`**: Verifies `$0.01–$2.00` bounds, tier rates (`70%`/`75%`/`80%`), integer rounding, and 100-iteration fractional hundredths carry-forward conservation with zero value loss.
 2. **`src/lib/appConfig.test.ts`**: Verifies submission cooldown (`15s`), 24-hour cap (`10`), and TTL metadata cache expiration.
 3. **`server/validators/submissionValidator.test.ts`**: Tests individual & 25-card bulk validation, rejection of non-synthetic inputs, >25 cards, `>200` cents, float cents, PAN-like strings, duplicate IDs, and unexpected fields.
@@ -17,17 +17,17 @@ npm test
 ## 2. Firestore Emulator Integration Tests (`/tests/firestore.emulator.test.ts`)
 Written with `@firebase/rules-unit-testing`:
 ```bash
-npm run test:emulator
+bun run test:emulator
 ```
 Verifies cross-user PII isolation, direct client write locks, `/duplicateRegistry` isolation, `/admins/{uid}` non-fallback enforcement, and revoked registry denial when admin claims are present.
-> **Container Environment Note**: Running the local Firebase Firestore Emulator requires Java 17+. Because `java` is not installed inside the AI Studio workspace container, `npm run test:emulator` is configured in `.github/workflows/ci.yml` for GitHub Actions and local developer execution.
+> **Container Environment Note**: Running the local Firebase Firestore Emulator requires Java 21 and `firebase-tools@16.0.0`. Because `java` is not installed inside the AI Studio workspace container, `bun run test:emulator` is configured in `.github/workflows/ci.yml` (invoking `./node_modules/.bin/tsx` rather than unpinned `npx`) for GitHub Actions and local developer execution.
 
 ## 3. Static Analysis, Rules Linting & Builds
 ```bash
-npm run lint
-npm run lint:rules
-npm run build
-npm run build:server
+bun run lint
+bun run lint:rules
+bun run build
+bun run build:server
 ```
 
 ## 4. Browser Verification Checklist (`playwright-cli`)

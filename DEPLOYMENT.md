@@ -13,13 +13,13 @@ Review [`.env.example`](./.env.example). Never commit secrets or service account
 
 ## 2. Deploy Firestore Rules & Composite Indexes
 ```bash
-npm run lint:rules
-npm test
+bun run lint:rules
+bun run test
 firebase deploy --only firestore:rules,firestore:indexes
 ```
 
 ## 3. Deploy Full-Stack Express + SPA to Google Cloud Run
-PennyVault includes a multi-stage [`Dockerfile`](./Dockerfile) and [`.dockerignore`](./.dockerignore) running compiled `node dist-server/server.js` as non-root `USER node` on port `3000`:
+PennyVault includes a multi-stage [`Dockerfile`](./Dockerfile) and [`.dockerignore`](./.dockerignore) that install build and production dependencies from `bun.lock` using pinned Bun `1.4.5` (`--frozen-lockfile`) and run compiled `node dist-server/server.js` as non-root `USER node` on port `3000` (without Bun in the final runtime stage):
 ```bash
 gcloud run deploy pennyvault \
   --source . \
